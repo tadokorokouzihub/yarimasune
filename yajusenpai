@@ -1,0 +1,3910 @@
+--[[ RIVALS (Roblox) チートスクリプト v5.7
+     機能 : ESP（壁越しハイライト）/ エイムアシスト（カメラ＋体の向き）/
+            Silent Aim（Entity タグ走査＋Raycast/UseItem フックで弾を吸わせる・FOV 10〜900・自動味方判定で敵のみ）/
+            レイジボット（相手の真下を中心に相手を見ながら高速周回＋体も向く）/
+            Backstabレイジ（相手の真後ろに常に位置取り＋体も向く）/
+            ハイド（マップ中心を円に高速旋回）/
+            自動味方判定（EnvironmentID / TeamID から味方・敵を自動判定）/
+            Rapid Fire（ガン連射）/ Fast Melee（近接高速振り）/
+            Remote Rage（RIVALS内部モジュール直叩きのリモート射撃：移動先を選択可）/
+            Infinite Double Jump（二段ジャンプ無限化）/
+            All Unlock（コスメティック全解放）/
+            Fly（キャラクター浮遊：WASD + Space/LeftCtrl）/
+            Noclip（当たり判定無効化）/
+            Underground（今いる場所の真下へ移動）/
+            タブ式UI（Combat / Rage / Misc / ESP / Character / Keybind）/
+            パネル長押しドラッグ移動 /
+            Config 保存・読み込み（自動保存 / 自動読込）
+     変更 : Silent Aim のターゲット判定を自動味方判定（EnvironmentID / TeamID）に一本化し敵のみに適用
+     操作 :
+       [PC]
+         E           押下中 → エイムアシスト
+         RightShift  エイムアシスト ON/OFF
+         X           Silent Aim ON/OFF
+         F2          ESP ON/OFF
+         F3          レイジボット ON/OFF
+         H           ハイド ON/OFF
+         F4          UIパネル表示 / 非表示
+         F5          Backstabレイジ ON/OFF
+         F6          Rapid Fire ON/OFF
+         F7          Fast Melee ON/OFF
+         F8          Remote Rage ON/OFF
+         F9          Infinite Double Jump ON/OFF
+         F10         All Unlock ON/OFF
+         F11         Fly ON/OFF（WASD + Space/LeftCtrl）
+         F12         Noclip ON/OFF
+         U           Underground ON/OFF
+         V           Void Hide ON/OFF
+       [スマホ]
+         右上の UI ボタン … UIパネル表示 / 非表示
+         パネル上部を長押ししてドラッグ → UI移動
+         パネル上部のタブ（Combat / Rage / Misc / ESP / Character / Keybind）をタップ → カテゴリ切替
+         各項目をタップ → ON/OFF、Weapon 1 → Primary / Secondary / Melee 切替
+         Combat タブの Silent Aim / Show FOV / Hit Part（タップで切替）/ Silent FOV（10〜900）
+         Rage タブの Place → 重なる / 真下 / 後ろ / 真上 を切替
+         数値欄をタップ → 入力して確定（inf で無限）
+         Character タブ → Inf Double Jump / Fly / Noclip / Underground / Hide Orbit
+         Keybind タブ → キー名を入力して変更
+         Misc タブ → Save Config / Load Config
+         右側の AIM ボタン … 押している間エイムアシスト（体も向く）
+         Combat タブの AUTO TEAM … 味方・敵を自動判定して表示（タップ不要）
+]]
+
+local Players    = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS        = game:GetService("UserInputService")
+local VIM        = game:GetService("VirtualInputManager")
+
+local LP = Players.LocalPlayer
+
+local RIVALS_GAME_ID = 6035872082
+local CONFIG_FOLDER  = "Cryptic Hub"
+local CONFIG_FILE    = CONFIG_FOLDER .. "/Rivals Config.json"
+
+local CFG = {
+    -- エイムアシスト（検知範囲は無限）
+    Aimbot           = false,
+    AimKey           = Enum.KeyCode.E,          -- 押している間だけ吸い付く (PC)
+    ToggleAimKey     = Enum.KeyCode.RightShift, -- エイム自体のON/OFF
+    FOV              = math.huge,               -- 画面中心から捕捉する半径(px) ※無限
+    Smooth           = 1,                    -- 0.05=ぬるぬる / 1=即スナップ
+    AimTurnBody      = false,                 -- エイム/レイジ中に体もターゲット方向へ向ける
+    MaxDistance      = math.huge,               -- 捕捉距離 ※無限
+
+    -- Silent Aim（CollectionService の Entity を走査して弾を吸わせる：敵のみ）
+    SilentAim          = false,
+    ToggleSilentAimKey = Enum.KeyCode.X,
+    SilentAimFOV       = 900,      -- 画面中心から捕捉する半径(px) 10〜900
+    SilentAimHitPart   = "Head",   -- Head / HumanoidRootPart / UpperTorso / Torso
+    SilentAimShowFOV   = true,     -- FOV サークルを描画する
+
+    -- レイジボット（検知範囲は無限）
+    RageBot          = false,
+    ToggleRageKey    = Enum.KeyCode.F3,
+    RageFOV          = math.huge,               -- 画面中心から捕捉する半径(px) ※無限
+    RageMaxDistance  = math.huge,               -- 捕捉距離 ※無限
+
+    -- レイジボット周回（相手の真下を中心に相手を見ながら回る）
+    RageOrbit        = false,
+    RageOrbitRadius  = 2,      -- 周回半径(studs) ※小さいほど相手に近い
+    RageOrbitSpeed   = 99999,   -- 周回速度(度/秒) ※1080=1秒に3回転。マイナスで逆回転
+    RageOrbitYOffset = -7,   -- 高さ補正(studs)。マイナスで相手の足元寄りを周回
+
+    -- Backstabレイジ（相手の真後ろに常に位置取り。RageOrbitより優先）
+    RageBackstab        = false,
+    ToggleBackstabKey   = Enum.KeyCode.F5,
+    RageBackstabDist    = 2,    -- 相手の背後に取る距離(studs)
+    RageBackstabYOffset = 2,    -- 高さ補正(studs)
+
+    -- ハイド（マップ中心を円に高速旋回）
+    Hide             = false,
+    ToggleHideKey    = Enum.KeyCode.H,
+    HideCenter       = Vector3.new(0, 0, 0),
+    HideRadius       = 100000,
+    HideSpeed        = 99999,
+    HideFaceTangent  = true,
+
+    -- Fly（キャラクター浮遊：WASD + Space/LeftCtrl）
+    Fly              = false,
+    ToggleFlyKey     = Enum.KeyCode.F11,
+    FlySpeed         = 80,     -- 移動速度(studs/s)
+
+    -- Noclip（当たり判定を無効化して壁・床をすり抜ける）
+    Noclip           = false,
+    ToggleNoclipKey  = Enum.KeyCode.F12,
+
+    -- Underground（今いる場所の真下へ移動）
+    Underground          = false,
+    ToggleUndergroundKey = Enum.KeyCode.U,
+    UndergroundDepth     = 7,     -- 今いる場所から真下に何stud下がるか
+
+    -- Rapid Fire（ガン連射）
+    RapidFire        = false,
+    ToggleRapidKey   = Enum.KeyCode.F6,
+    RapidFireDelay   = 0.05,   -- 連打間隔(秒) 小さいほど速い
+
+    -- Fast Melee（近接高速振り）
+    FastMelee        = false,
+    ToggleMeleeKey   = Enum.KeyCode.F7,
+    FastMeleeDelay   = 0.05,   -- 連打間隔(秒) 小さいほど速い
+
+    -- Remote Rage（RIVALS内部モジュールを直接叩いてリモート射撃）
+    RemoteRage                = false,
+    ToggleRemoteKey           = Enum.KeyCode.F8,
+    RemoteRageFireRate        = 0.0005,      -- 送信間隔(秒)
+    RemoteRageMoveInterval    = 0.01,        -- 移動(敵の位置/ボイド)の更新間隔(秒)
+    RemoteRageVoidRange       = 100000000,   -- 敵がいないときのランダム座標の範囲(0〜1億)
+    RemoteRagePlace           = "Overlap",   -- 移動先: "Overlap"=重なる / "Below"=真下 / "Behind"=後ろ / "Above"=真上
+    RemoteRageBelowOffset     = 5,           -- 真下: 敵の何stud下へ移動するか
+    RemoteRageAboveOffset     = 5,           -- 真上: 敵の何stud上へ移動するか
+    RemoteRageBehindOffset    = 4,           -- 後ろ: 敵の何stud後ろへ移動するか
+    RemoteRageSlots           = { "Melee" }, -- 武器スロット配列。1番目（Weapon 1）をUIで Primary / Secondary / Melee から切替
+
+    -- Void Hide（ONのとき、敵がいないときのボイド(ランダム座標)テレポートをしない）
+    VoidHide                  = false,
+    ToggleVoidHideKey         = Enum.KeyCode.V,
+
+    -- Infinite Double Jump（アイテムの MaxDoubleJumps を書き換えて二段ジャンプ無限化）
+    InfDoubleJump       = false,
+    ToggleDoubleJumpKey = Enum.KeyCode.F9,
+    MaxDoubleJumps      = 1000000,
+
+    -- All Unlock（コスメティック全解放）
+    AllUnlock           = false,
+    ToggleAllUnlockKey  = Enum.KeyCode.F10,
+
+    -- ESP
+    ESP              = false,
+    ToggleEspKey     = Enum.KeyCode.F2,
+    Fill             = Color3.fromRGB(255, 60, 60),
+    FillTransparency = 0.35,
+}
+
+-- 再実行時のクリーンアップ
+pcall(function() RunService:UnbindFromRenderStep("RivalsCheatAim") end)
+pcall(function() RunService:UnbindFromRenderStep("RivalsCheatRageOrbit") end)
+pcall(function() RunService:UnbindFromRenderStep("RivalsCheatHide") end)
+pcall(function() RunService:UnbindFromRenderStep("RivalsCheatRemoteRestore") end)
+pcall(function() RunService:UnbindFromRenderStep("RivalsCheatFly") end)
+pcall(function() RunService:UnbindFromRenderStep("RivalsCheatUndergroundRestore") end)
+pcall(function() RunService:UnbindFromRenderStep("RivalsCheatSilentFov") end)
+for _, d in ipairs(workspace:GetDescendants()) do
+    if d.Name == "RC_ESP" then d:Destroy() end
+end
+pcall(function()
+    local cg = game:GetService("CoreGui"):FindFirstChild("RivalsCheatGui")
+    if cg then cg:Destroy() end
+end)
+pcall(function()
+    local pg = LP:FindFirstChild("PlayerGui")
+    local g = pg and pg:FindFirstChild("RivalsCheatGui")
+    if g then g:Destroy() end
+end)
+
+-- Fly / Noclip の前回状態を復元（再実行時）
+local sharedEnv = (type(shared) == "table") and shared or _G
+pcall(function()
+    local prev = sharedEnv.RivalsCheatFlyState
+    if type(prev) == "table" and prev.hum then
+        pcall(function() prev.hum.PlatformStand = prev.old end)
+    end
+    sharedEnv.RivalsCheatFlyState = nil
+
+    local parts = sharedEnv.RivalsCheatNoclipState
+    if type(parts) == "table" then
+        for part in pairs(parts) do
+            if part and part.Parent then
+                pcall(function() part.CanCollide = true end)
+            end
+        end
+    end
+    sharedEnv.RivalsCheatNoclipState = nil
+end)
+
+-- Infinite Double Jump の前回購読を後始末
+local DJ_SHARED_KEY = "RivalsCheatInfiniteDoubleJump"
+local djShared = (type(shared) == "table") and shared or _G
+pcall(function()
+    local prev = djShared[DJ_SHARED_KEY]
+    if type(prev) == "table" and prev.added then
+        prev.added:Disconnect()
+    end
+    djShared[DJ_SHARED_KEY] = nil
+end)
+
+-- All Unlock の前回フックを後始末（再実行時）
+pcall(function()
+    local env = (type(getgenv) == "function") and getgenv() or _G
+    if type(env.RivalsCosmeticsCleanup) == "function" then
+        env.RivalsCosmeticsCleanup()
+    end
+end)
+
+-- Silent Aim の前回フックを後始末（再実行時）
+pcall(function()
+    local env = (type(getgenv) == "function") and getgenv() or _G
+    if type(env.RivalsSilentAimCleanup) == "function" then
+        env.RivalsSilentAimCleanup()
+    end
+end)
+
+-- ===== 自動味方判定（EnvironmentID / TeamID） =====
+local function if_player_is_on_round_or_another(player)
+    return player:GetAttribute("EnvironmentID") ~= nil
+end
+
+local function chid_to_id(chid)
+    if chid == nil then
+        return string.byte(string.char(0))
+    end
+    if type(chid) == "number" then
+        return chid
+    end
+    local ok, b = pcall(string.byte, chid)
+    if ok and b then return b end
+    return string.byte(string.char(0))
+end
+
+local function id_to_chid(id)
+    return string.char(id or 0)
+end
+
+local function get_every_player_in_Environment(id)
+    local output = {}
+    for k, v in pairs(game:GetService("Players"):GetChildren()) do
+        if v:IsA("Player") and if_player_is_on_round_or_another(v)
+            and chid_to_id(v:GetAttribute("EnvironmentID")) == id then
+            table.insert(output, { ["chidteam"] = v:GetAttribute("TeamID"), ["player"] = v })
+        end
+    end
+    return output
+end
+
+local function get_every_player_in_Environment_but_without_thisteam(id, id2)
+    local output = get_every_player_in_Environment(id)
+    for k = #output, 1, -1 do
+        local v = output[k]
+        if chid_to_id(v["chidteam"]) == id2 then
+            table.remove(output, k)
+        end
+    end
+    return output
+end
+
+local function get_every_player_in_Environment_but_only_enemy(id, id2)
+    local output = get_every_player_in_Environment(id)
+    for k = #output, 1, -1 do
+        local v = output[k]
+        if chid_to_id(v["chidteam"]) ~= id2 then
+            table.remove(output, k)
+        end
+    end
+    return output
+end
+
+local function getMyEnvironmentId()
+    return chid_to_id(LP:GetAttribute("EnvironmentID"))
+end
+
+local function getMyTeamId()
+    return chid_to_id(LP:GetAttribute("TeamID"))
+end
+
+-- 自分と同じ Environment にいて、TeamID が違うプレイヤーを敵と判定（自動味方判定）
+local function isEnemy(plr)
+    if not plr or plr == LP then return false end
+    if not if_player_is_on_round_or_another(LP) then return false end
+    if not if_player_is_on_round_or_another(plr) then return false end
+    if chid_to_id(plr:GetAttribute("EnvironmentID")) ~= getMyEnvironmentId() then return false end
+    return chid_to_id(plr:GetAttribute("TeamID")) ~= getMyTeamId()
+end
+
+-- 自分と同じ Environment にいて、TeamID が同じプレイヤーを味方と判定
+local function isAlly(plr)
+    if not plr or plr == LP then return false end
+    if not if_player_is_on_round_or_another(LP) then return false end
+    if not if_player_is_on_round_or_another(plr) then return false end
+    if chid_to_id(plr:GetAttribute("EnvironmentID")) ~= getMyEnvironmentId() then return false end
+    return chid_to_id(plr:GetAttribute("TeamID")) == getMyTeamId()
+end
+
+-- 味方・敵の一覧（UI 表示用）
+local function getAutoTeamLists()
+    if not if_player_is_on_round_or_another(LP) then
+        return {}, {}
+    end
+    local envId = getMyEnvironmentId()
+    local teamId = getMyTeamId()
+    local allies, enemies = {}, {}
+    -- only_enemy(env, myTeamId) は TeamID が自分と同じ = 味方
+    for _, entry in ipairs(get_every_player_in_Environment_but_only_enemy(envId, teamId)) do
+        if entry.player ~= LP then
+            table.insert(allies, entry.player)
+        end
+    end
+    -- without_thisteam(env, myTeamId) は TeamID が自分と違う = 敵
+    for _, entry in ipairs(get_every_player_in_Environment_but_without_thisteam(envId, teamId)) do
+        if entry.player ~= LP then
+            table.insert(enemies, entry.player)
+        end
+    end
+    return allies, enemies
+end
+
+local function getBody(plr)
+    if not plr then return nil end
+    local char = plr.Character
+    if not char then return nil end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum and hum.Health <= 0 then return nil end
+    local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+    if not root then return nil end
+    local head = char:FindFirstChild("Head") or root
+    return char, root, head
+end
+
+-- ===== ESP =====
+local espCache = {}
+
+local function updateESP()
+    local seen = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if isEnemy(plr) then
+            local char = getBody(plr)
+            if char then
+                seen[char] = true
+                local hl = espCache[char]
+                if not hl then
+                    hl = Instance.new("Highlight")
+                    hl.Name = "RC_ESP"
+                    hl.Adornee = char
+                    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                    hl.OutlineColor = Color3.new(1, 1, 1)
+                    hl.OutlineTransparency = 0
+                    hl.Parent = char
+                    espCache[char] = hl
+                end
+                hl.FillColor = CFG.Fill
+                hl.FillTransparency = CFG.FillTransparency
+                hl.Enabled = CFG.ESP
+            end
+        end
+    end
+    for char, hl in pairs(espCache) do
+        if not seen[char] then
+            hl:Destroy()
+            espCache[char] = nil
+        end
+    end
+end
+
+-- ===== ターゲット探索（エイム/レイジ共用） =====
+local function findTargetInfo(cam, fov, maxDist)
+    if not cam then return nil end
+    local vp = cam.ViewportSize
+    local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+    local bestInfo, bestScore = nil, fov
+    local camPos = cam.CFrame.Position
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if isEnemy(plr) then
+            local char, root, head = getBody(plr)
+            if char and root and head then
+                local dist = (root.Position - camPos).Magnitude
+                if dist <= maxDist then
+                    local sp, onScreen = cam:WorldToViewportPoint(head.Position)
+                    if onScreen and sp.Z > 0 then
+                        local score = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                        if score >= bestScore and fov == math.huge then
+                            score = score + dist * 0.0001
+                        end
+                        if score < bestScore or (bestInfo == nil and bestScore == math.huge) then
+                            bestScore = score
+                            bestInfo = { plr = plr, char = char, root = root, head = head }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return bestInfo
+end
+
+local function findTarget(cam, fov, maxDist)
+    local info = findTargetInfo(cam, fov, maxDist)
+    return info and info.head or nil
+end
+
+-- ===== レイジボット状態 =====
+local rageInfo = nil          -- {plr, char, root, head} ロック中のターゲット
+local rageOrbitAngle = nil    -- 現在の周回角度(rad)
+local rageOrbitPlr = nil      -- 周回対象のプレイヤー（変更検知用）
+local rageOrbitDir = 1        -- 周回方向 (+1 / -1)
+
+local function resetRageOrbit()
+    rageOrbitAngle = nil
+    rageOrbitPlr = nil
+    rageOrbitDir = 1
+end
+
+-- ===== 体の向きをヨー回転でターゲット方向へ =====
+local function turnBodyTo(dir)
+    local char = LP.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum and hum.Health <= 0 then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    local flat = Vector3.new(dir.X, 0, dir.Z)
+    if flat.Magnitude < 0.001 then return end
+    root.CFrame = CFrame.lookAt(root.Position, root.Position + flat.Unit)
+end
+
+-- ===== エイム + レイジボット（カメラ更新の直後に実行） =====
+local aimHeld = false   -- スマホのAIMボタン押下中フラグ
+
+RunService:BindToRenderStep("RivalsCheatAim", Enum.RenderPriority.Camera.Value + 1, function(dt)
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+
+    local aimed = false
+
+    -- レイジボット：ターゲットをロックして即スナップ
+    local rageTarget = nil
+    if CFG.RageBot then
+        local locked = nil
+        if rageInfo then
+            local char, root, head = getBody(rageInfo.plr)
+            if char and root and head and isEnemy(rageInfo.plr)
+                and (root.Position - cam.CFrame.Position).Magnitude <= CFG.RageMaxDistance then
+                locked = { plr = rageInfo.plr, char = char, root = root, head = head }
+            end
+        end
+        rageInfo = locked or findTargetInfo(cam, CFG.RageFOV, CFG.RageMaxDistance)
+        if rageInfo then
+            rageTarget = rageInfo.head
+            local camPos = cam.CFrame.Position
+            if (rageTarget.Position - camPos).Magnitude > 0.001 then
+                cam.CFrame = CFrame.lookAt(camPos, rageTarget.Position)
+            end
+            aimed = true
+        end
+    else
+        rageInfo = nil
+        resetRageOrbit()
+    end
+
+    -- エイムアシスト（PC: Eキー / スマホ: AIMボタン押下中、レイジがターゲットを持っていないとき）
+    if CFG.Aimbot and not rageTarget and (aimHeld or UIS:IsKeyDown(CFG.AimKey)) then
+        local part = findTarget(cam, CFG.FOV, CFG.MaxDistance)
+        if part then
+            local alpha = 1 - (1 - math.clamp(CFG.Smooth, 0, 1)) ^ (dt * 60)
+            cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, part.Position), alpha)
+            aimed = true
+        end
+    end
+
+    -- カメラの向きに合わせて体も回す（水平方向のみ）※エイム/レイジ共通
+    if aimed and CFG.AimTurnBody then
+        turnBodyTo(cam.CFrame.LookVector)
+    end
+end)
+
+-- ===== レイジボット移動：Backstab（相手の真後ろ固定） / 周回（相手の真下を中心に高速で回る） =====
+local function rageOrbitStep(dt)
+    if not CFG.RageBot or CFG.Hide or CFG.Fly then return end
+    if not CFG.RageOrbit and not CFG.RageBackstab then return end
+    local info = rageInfo
+    if not info then return end
+    if not isEnemy(info.plr) then return end
+
+    local char, root, head = getBody(info.plr)
+    if not char or not root then return end
+
+    local myChar = LP.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return end
+
+    local enemyPos = root.Position
+    local look = head and head.Position or enemyPos
+
+    -- Backstab：相手が向いている方向の真反対（真後ろ）に毎フレーム固定
+    if CFG.RageBackstab then
+        local lv = root.CFrame.LookVector
+        local flat = Vector3.new(lv.X, 0, lv.Z)
+        if flat.Magnitude < 0.001 then
+            flat = Vector3.new(0, 0, -1)
+        else
+            flat = flat.Unit
+        end
+
+        local dist = math.max(CFG.RageBackstabDist, 0.5)
+        local pos = enemyPos - flat * dist + Vector3.new(0, CFG.RageBackstabYOffset, 0)
+
+        if (look - pos).Magnitude < 0.01 then
+            look = pos + flat
+        end
+
+        myRoot.CFrame = CFrame.lookAt(pos, look)
+        myRoot.AssemblyLinearVelocity = Vector3.zero
+        myRoot.AssemblyAngularVelocity = Vector3.zero
+        return
+    end
+
+    if rageOrbitPlr ~= info.plr then
+        rageOrbitPlr = info.plr
+        rageOrbitAngle = nil
+    end
+
+    local radius = math.max(CFG.RageOrbitRadius, 0.5)
+
+    if rageOrbitAngle == nil then
+        local dx = myRoot.Position.X - enemyPos.X
+        local dz = myRoot.Position.Z - enemyPos.Z
+        if dx * dx + dz * dz < 1 then
+            rageOrbitAngle = math.random() * math.pi * 2
+        else
+            rageOrbitAngle = math.atan2(dz, dx)
+        end
+        rageOrbitDir = (math.random(0, 1) == 0) and 1 or -1
+    end
+
+    rageOrbitAngle = (rageOrbitAngle + math.rad(CFG.RageOrbitSpeed) * rageOrbitDir * dt) % (math.pi * 2)
+
+    local pos = Vector3.new(
+        enemyPos.X + math.cos(rageOrbitAngle) * radius,
+        enemyPos.Y + CFG.RageOrbitYOffset,
+        enemyPos.Z + math.sin(rageOrbitAngle) * radius
+    )
+
+    if (look - pos).Magnitude < 0.01 then
+        look = pos + Vector3.new(1, 0, 0)
+    end
+
+    myRoot.CFrame = CFrame.lookAt(pos, look)
+    myRoot.AssemblyLinearVelocity = Vector3.zero
+    myRoot.AssemblyAngularVelocity = Vector3.zero
+end
+
+RunService:BindToRenderStep("RivalsCheatRageOrbit", Enum.RenderPriority.Camera.Value - 1, rageOrbitStep)
+
+-- ===== ハイド：マップ中心を円に高速旋回 =====
+local orbitAngle = nil
+local hideY = nil
+
+local function resetOrbit()
+    orbitAngle = nil
+    hideY = nil
+end
+
+local function hideStep(dt)
+    if not CFG.Hide or CFG.Fly then return end
+    local char = LP.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    local c = CFG.HideCenter
+    if orbitAngle == nil then
+        orbitAngle = math.atan2(root.Position.Z - c.Z, root.Position.X - c.X)
+        hideY = root.Position.Y
+    end
+
+    orbitAngle = (orbitAngle + math.rad(CFG.HideSpeed) * dt) % (math.pi * 2)
+
+    local pos = Vector3.new(
+        c.X + math.cos(orbitAngle) * CFG.HideRadius,
+        hideY,
+        c.Z + math.sin(orbitAngle) * CFG.HideRadius
+    )
+
+    local look
+    if CFG.HideFaceTangent then
+        local a2 = orbitAngle + 0.08
+        look = Vector3.new(c.X + math.cos(a2) * CFG.HideRadius, hideY, c.Z + math.sin(a2) * CFG.HideRadius)
+    else
+        look = Vector3.new(c.X, hideY, c.Z)
+    end
+
+    root.CFrame = CFrame.lookAt(pos, look)
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+end
+
+RunService:BindToRenderStep("RivalsCheatHide", Enum.RenderPriority.Character.Value + 1, hideStep)
+
+-- ===== Fly（キャラクター浮遊：WASD + Space/LeftCtrl） =====
+local Fly = {
+    active = false,
+    char = nil,
+    root = nil,
+    hum = nil,
+    pos = Vector3.zero,
+    oldPlatformStand = false,
+}
+
+local flyControls = nil
+local function getFlyControls()
+    if flyControls then return flyControls end
+    local ok, res = pcall(function()
+        local ps = LP:FindFirstChild("PlayerScripts")
+        local pm = ps and ps:FindFirstChild("PlayerModule")
+        if not pm then return nil end
+        local module = require(pm)
+        if type(module) ~= "table" or type(module.GetControls) ~= "function" then return nil end
+        return module:GetControls()
+    end)
+    if ok and res then
+        flyControls = res
+    end
+    return flyControls
+end
+
+local function stopFly()
+    if not Fly.active then return end
+    if Fly.hum then
+        pcall(function() Fly.hum.PlatformStand = Fly.oldPlatformStand end)
+    end
+    Fly.active = false
+    Fly.char = nil
+    Fly.root = nil
+    Fly.hum = nil
+    sharedEnv.RivalsCheatFlyState = nil
+end
+
+local function flyStep(dt)
+    if not CFG.Fly then
+        if Fly.active then stopFly() end
+        return
+    end
+    local char = LP.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum or hum.Health <= 0 then
+        if Fly.active then stopFly() end
+        return
+    end
+
+    if not Fly.active or Fly.char ~= char then
+        if Fly.active then stopFly() end
+        Fly.active = true
+        Fly.char = char
+        Fly.root = root
+        Fly.hum = hum
+        Fly.pos = root.Position
+        Fly.oldPlatformStand = hum.PlatformStand
+        hum.PlatformStand = true
+        sharedEnv.RivalsCheatFlyState = { hum = hum, old = Fly.oldPlatformStand }
+    end
+
+    local cam = workspace.CurrentCamera
+    local look = cam and cam.CFrame.LookVector or Vector3.new(0, 0, -1)
+    local right = cam and cam.CFrame.RightVector or Vector3.new(1, 0, 0)
+
+    local move = Vector3.zero
+    if UIS:IsKeyDown(Enum.KeyCode.W) then move = move + look end
+    if UIS:IsKeyDown(Enum.KeyCode.S) then move = move - look end
+    if UIS:IsKeyDown(Enum.KeyCode.D) then move = move + right end
+    if UIS:IsKeyDown(Enum.KeyCode.A) then move = move - right end
+    if UIS:IsKeyDown(Enum.KeyCode.Space) then move = move + Vector3.new(0, 1, 0) end
+    if UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.C) then
+        move = move - Vector3.new(0, 1, 0)
+    end
+
+    -- スマホ：バーチャルサムスティックの入力をカメラ基準で反映（上下はカメラの向きに追従）
+    if move.Magnitude < 0.001 and UIS.TouchEnabled then
+        local controls = getFlyControls()
+        if controls then
+            local okv, mv = pcall(function() return controls:GetMoveVector() end)
+            if okv and typeof(mv) == "Vector3" and mv.Magnitude > 0.05 then
+                move = move + look * mv.Y + right * mv.X
+            end
+        end
+    end
+
+    if move.Magnitude > 0.001 then
+        move = move.Unit * math.max(CFG.FlySpeed, 1) * dt
+    end
+    Fly.pos = Fly.pos + move
+
+    local flat = Vector3.new(look.X, 0, look.Z)
+    if flat.Magnitude < 0.001 then
+        flat = Vector3.new(0, 0, -1)
+    else
+        flat = flat.Unit
+    end
+    root.CFrame = CFrame.lookAt(Fly.pos, Fly.pos + flat)
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+end
+
+RunService:BindToRenderStep("RivalsCheatFly", Enum.RenderPriority.Character.Value + 2, flyStep)
+
+-- ===== Noclip（キャラクターの当たり判定を無効化） =====
+local Noclip = {
+    char = nil,
+    saved = {},
+}
+
+local function restoreNoclip()
+    for part in pairs(Noclip.saved) do
+        if part and part.Parent then
+            pcall(function() part.CanCollide = true end)
+        end
+    end
+    for part in pairs(Noclip.saved) do
+        Noclip.saved[part] = nil
+    end
+    Noclip.char = nil
+    sharedEnv.RivalsCheatNoclipState = nil
+end
+
+local function stepNoclip()
+    if not CFG.Noclip then
+        if Noclip.char ~= nil or next(Noclip.saved) ~= nil then
+            restoreNoclip()
+        end
+        return
+    end
+    local char = LP.Character
+    if not char then
+        if next(Noclip.saved) ~= nil then restoreNoclip() end
+        return
+    end
+    if Noclip.char ~= char then
+        restoreNoclip()
+        Noclip.char = char
+    end
+    for _, d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") and d.CanCollide then
+            Noclip.saved[d] = true
+            d.CanCollide = false
+        end
+    end
+    sharedEnv.RivalsCheatNoclipState = Noclip.saved
+end
+
+RunService.Heartbeat:Connect(stepNoclip)
+
+-- ===== Underground（今いる場所の真下へ移動） =====
+local UNDERGROUND_RESTORE = "RivalsCheatUndergroundRestore"
+
+local Underground = {
+    active = false,
+    lastCF = nil,
+    fixConn = nil,
+}
+
+local function clearUndergroundFix()
+    if Underground.fixConn then
+        pcall(function() Underground.fixConn:Disconnect() end)
+        Underground.fixConn = nil
+    end
+end
+
+local function stopUnderground()
+    pcall(function() RunService:UnbindFromRenderStep(UNDERGROUND_RESTORE) end)
+    if not Underground.active then return end
+    Underground.active = false
+
+    local restoreCF = Underground.lastCF
+    Underground.lastCF = nil
+    if not restoreCF then return end
+
+    clearUndergroundFix()
+    local function applyRestore()
+        local char = LP.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if root then
+            root.CFrame = restoreCF
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+    applyRestore()
+    local endTime = os.clock() + 0.25
+    Underground.fixConn = RunService.Heartbeat:Connect(function()
+        applyRestore()
+        if os.clock() >= endTime then
+            clearUndergroundFix()
+        end
+    end)
+end
+
+RunService.Heartbeat:Connect(function()
+    if not CFG.Underground then return end
+    local char = LP.Character
+    local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return end
+
+    local oldCF = myRoot.CFrame
+    local oldVel = myRoot.Velocity
+    local oldRotVel = myRoot.RotVelocity
+
+    Underground.active = true
+    Underground.lastCF = oldCF
+
+    local desyncPos = myRoot.Position - Vector3.new(0, CFG.UndergroundDepth, 0)
+    local desyncCF = CFrame.new(desyncPos) * oldCF.Rotation
+
+    myRoot.CFrame = desyncCF
+    RunService:BindToRenderStep(UNDERGROUND_RESTORE, 100, function()
+        if myRoot then
+            myRoot.CFrame = oldCF
+            myRoot.Velocity = oldVel
+            myRoot.RotVelocity = oldRotVel
+        end
+        RunService:UnbindFromRenderStep(UNDERGROUND_RESTORE)
+    end)
+end)
+
+RunService.Heartbeat:Connect(updateESP)
+
+-- ===== Rapid Fire / Fast Melee（RIVALS ItemLibrary パッチ） =====
+local GUN_EXCEPTIONS = {
+    Sniper   = false,
+    Crossbow = true,
+    Bow      = true,
+    RPG      = true,
+}
+local GUN_ZERO_PROPS = { "ShootSpread", "ShootAccuracy", "ShootRecoil" }
+local GUN_FAST_PROPS = { "ShootCooldown", "ShootBurstCooldown" }
+local MELEE_FAST_PROPS = {
+    "AttackCooldown", "SwingCooldown", "MeleeCooldown",
+    "Cooldown", "RecoveryTime", "ResetTime",
+}
+local FAST_VALUE = 0.001
+
+local rivalItems = nil
+local itemOriginals = {}
+local itemPatchPrinted = false
+
+local function ensureRivalItems()
+    if rivalItems then return rivalItems end
+    if game.GameId ~= RIVALS_GAME_ID then return nil end
+    local ok, res = pcall(function()
+        local storage = game:GetService("ReplicatedStorage")
+        local modules = storage:FindFirstChild("Modules") or storage:WaitForChild("Modules", 5)
+        if not modules then return nil end
+        local lib = modules:FindFirstChild("ItemLibrary") or modules:WaitForChild("ItemLibrary", 5)
+        if not lib then return nil end
+        return require(lib)
+    end)
+    if ok and type(res) == "table" and type(res.Items) == "table" then
+        rivalItems = res.Items
+    end
+    return rivalItems
+end
+
+local function setItemProp(name, data, prop, value, active)
+    if active then
+        if data[prop] == nil then return end
+        local orig = itemOriginals[name]
+        if not orig then
+            orig = {}
+            itemOriginals[name] = orig
+        end
+        if orig[prop] == nil then orig[prop] = data[prop] end
+        data[prop] = value
+    else
+        local orig = itemOriginals[name]
+        if orig and orig[prop] ~= nil then
+            data[prop] = orig[prop]
+            orig[prop] = nil
+        end
+    end
+end
+
+local function applyItemPatch()
+    local useGun, useMelee = CFG.RapidFire, CFG.FastMelee
+    local items = rivalItems
+    if useGun or useMelee then
+        items = ensureRivalItems()
+        if not items then return end
+    end
+    if not items then return end
+
+    local touched = false
+    for name, data in pairs(items) do
+        if typeof(data) == "table" then
+            local isGun = not GUN_EXCEPTIONS[name]
+            for _, prop in ipairs(GUN_ZERO_PROPS) do
+                setItemProp(name, data, prop, 0, useGun and isGun)
+            end
+            for _, prop in ipairs(GUN_FAST_PROPS) do
+                setItemProp(name, data, prop, FAST_VALUE, useGun and isGun)
+            end
+
+            for _, prop in ipairs(MELEE_FAST_PROPS) do
+                setItemProp(name, data, prop, FAST_VALUE, useMelee)
+            end
+
+            local orig = itemOriginals[name]
+            if orig and next(orig) ~= nil then touched = true end
+        end
+    end
+
+    if touched and not itemPatchPrinted then
+        itemPatchPrinted = true
+        print("RIVALS ItemLibrary patched (Rapid Fire / Fast Melee)")
+    end
+end
+
+-- ===== Rapid Fire / Fast Melee の連打トリガー =====
+local MELEE_KEYWORDS = {
+    "bat", "knife", "sword", "scythe", "hammer", "axe", "karambit", "fist",
+    "punch", "dagger", "blade", "wrench", "pan", "spear", "katana", "mace",
+    "club", "crowbar", "shovel", "golf", "stick", "rapier", "cleaver",
+    "pickaxe", "candy", "slap", "branch", "frying",
+}
+
+local function getToolText(tool)
+    local t = string.lower(tool.Name)
+    local tip = tool:FindFirstChild("ToolTip")
+    if tip and tip:IsA("StringValue") then
+        t = t .. " " .. string.lower(tip.Value)
+    end
+    return t
+end
+
+local function hasGunMarker(tool)
+    local handle = tool:FindFirstChild("Handle")
+    if not handle then return false end
+    for _, d in ipairs(handle:GetChildren()) do
+        if d:IsA("Attachment") then
+            local n = string.lower(d.Name)
+            if string.find(n, "muzzle", 1, true)
+                or string.find(n, "barrel", 1, true)
+                or string.find(n, "firepoint", 1, true) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function isMeleeTool(tool)
+    if hasGunMarker(tool) then return false end
+    local t = getToolText(tool)
+    for _, kw in ipairs(MELEE_KEYWORDS) do
+        if string.find(t, kw, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local nextActivate = 0
+
+local function sendMouseDown()
+    local cam = workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+    local ok = pcall(function()
+        VIM:SendMouseButtonEvent(vp.X * 0.5, vp.Y * 0.5, 0, true, game, 0)
+    end)
+    return ok
+end
+
+local function sendMouseUp()
+    local cam = workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+    pcall(function()
+        VIM:SendMouseButtonEvent(vp.X * 0.5, vp.Y * 0.5, 0, false, game, 0)
+    end)
+end
+
+RunService.Heartbeat:Connect(function()
+    if not CFG.RapidFire and not CFG.FastMelee then return end
+    local char = LP.Character
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if not tool then return end
+
+    local melee = isMeleeTool(tool)
+    local enabled = (melee and CFG.FastMelee) or ((not melee) and CFG.RapidFire)
+    if not enabled then return end
+
+    local now = os.clock()
+    local interval = math.max(melee and CFG.FastMeleeDelay or CFG.RapidFireDelay, 0.01)
+    if now >= nextActivate then
+        nextActivate = now + interval
+        local clicked = sendMouseDown()
+        task.delay(0.02, sendMouseUp)
+        if not clicked then
+            pcall(function() tool:Activate() end)
+        end
+    end
+end)
+
+-- ===== Remote Rage（RIVALS 内部モジュール直叩き：リモート射撃 v2） =====
+local Remote = {
+    ready = false,
+    repS = nil,
+    util = nil,
+    enum = nil,
+    fighterCtrl = nil,
+    spectateCtrl = nil,
+    deflecting = {},
+    lastFire = 0,
+    lastMove = 0,
+    moveCF = nil,
+    moveMode = nil,
+    lastHead = nil,
+    lastHeadCF = nil,
+    lastHeadPos = nil,
+}
+
+local function cref(v)
+    if type(cloneref) == "function" then
+        local ok, res = pcall(cloneref, v)
+        if ok then return res end
+    end
+    return v
+end
+
+local function tryWait(parent, name, timeout)
+    if not parent then return nil end
+    local child = parent:FindFirstChild(name)
+    if child then return child end
+    local ok, res = pcall(function() return parent:WaitForChild(name, timeout or 5) end)
+    if ok then return res end
+    return nil
+end
+
+local function initRemoteRage()
+    if Remote.ready then return true end
+    local ok = pcall(function()
+        local repS = cref(game:GetService("ReplicatedStorage"))
+        local modules = tryWait(repS, "Modules", 5)
+        if not modules then error("Modules not found") end
+        local utilMod = tryWait(modules, "Utility", 5)
+        local enumMod = tryWait(modules, "EnumLibrary", 5)
+        if not utilMod or not enumMod then error("Utility/EnumLibrary not found") end
+
+        local playerScripts = LP:FindFirstChild("PlayerScripts") or tryWait(LP, "PlayerScripts", 5)
+        local controllers = tryWait(playerScripts, "Controllers", 5)
+        local fcMod = tryWait(controllers, "FighterController", 5)
+        local scMod = tryWait(controllers, "SpectateController", 5)
+        if not fcMod or not scMod then error("Controllers not found") end
+
+        local util = require(utilMod)
+        local enumLib = require(enumMod)
+        local fighterCtrl = require(fcMod)
+        local spectateCtrl = require(scMod)
+        if type(util) ~= "table" or type(enumLib) ~= "table" then error("bad modules") end
+
+        Remote.repS = repS
+        Remote.util = util
+        Remote.enum = enumLib
+        Remote.fighterCtrl = fighterCtrl
+        Remote.spectateCtrl = spectateCtrl
+        Remote.ready = true
+    end)
+    return ok and Remote.ready
+end
+
+local REMOTE_SLOTS = { Primary = 1, Secondary = 2, Melee = 3 }
+
+local function remoteSlotNumber()
+    local slot = CFG.RemoteRageSlots and CFG.RemoteRageSlots[1] or "Melee"
+    return REMOTE_SLOTS[slot] or 3
+end
+
+local function remoteEquip()
+    local fc = Remote.fighterCtrl
+    if not fc or not fc.LocalFighter then return end
+    pcall(function() fc.LocalFighter:EquipItem(remoteSlotNumber()) end)
+end
+
+local function isRemoteEnemy(player)
+    if not player or player == LP then return false end
+
+    if if_player_is_on_round_or_another(LP) then
+        return isEnemy(player)
+    end
+
+    local sc = Remote.spectateCtrl
+    if sc then
+        local ok, result = pcall(function()
+            local duel = sc.CurrentDuelSubject
+            if not duel then return nil end
+            local localDueler = duel:GetDueler(LP)
+            local localTeam = localDueler and localDueler:Get("TeamID") or nil
+            if localTeam and duel.Duelers then
+                for _, dueler in pairs(duel.Duelers) do
+                    if dueler.Player == player then
+                        return dueler:Get("TeamID") ~= localTeam
+                    end
+                end
+            end
+            return nil
+        end)
+        if ok and result ~= nil then return result end
+    end
+    return false
+end
+
+local function remoteGetClosestTarget()
+    local char = LP.Character
+    if not char then return nil end
+    local myRoot = char:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return nil end
+
+    local closestPlayer, closestRoot, closestHead = nil, nil, nil
+    local closestDist = math.huge
+    for _, player in ipairs(Players:GetPlayers()) do
+        if isRemoteEnemy(player) then
+            local pChar = player.Character
+            if pChar then
+                local pRoot = pChar:FindFirstChild("HumanoidRootPart")
+                local pHead = pChar:FindFirstChild("Head")
+                local pHum = pChar:FindFirstChildWhichIsA("Humanoid")
+                if pRoot and pHead and pHum and pHum.Health > 0 then
+                    local dist = (myRoot.Position - pRoot.Position).Magnitude
+                    if dist < closestDist then
+                        closestDist = dist
+                        closestPlayer = player
+                        closestRoot = pRoot
+                        closestHead = pHead
+                    end
+                end
+            end
+        end
+    end
+    return closestPlayer, closestRoot, closestHead
+end
+
+local function getRandomVoidPosition()
+    local range = CFG.RemoteRageVoidRange
+    return Vector3.new(
+        math.floor(math.random() * (range + 1)),
+        math.floor(math.random() * (range + 1)),
+        math.floor(math.random() * (range + 1))
+    )
+end
+
+local function remotePlaceCF(targetRoot, targetHead)
+    local place = CFG.RemoteRagePlace or "Overlap"
+    local lookTargetPos = (targetHead or targetRoot).Position
+
+    local function makeCF(pos)
+        if (pos - lookTargetPos).Magnitude < 0.01 then
+            return CFrame.new(pos) * targetRoot.CFrame.Rotation
+        end
+        return CFrame.lookAt(pos, lookTargetPos)
+    end
+
+    if place == "Below" then
+        local pos = targetRoot.Position - Vector3.new(0, math.max(CFG.RemoteRageBelowOffset, 0), 0)
+        return makeCF(pos)
+    elseif place == "Above" then
+        local pos = targetRoot.Position + Vector3.new(0, math.max(CFG.RemoteRageAboveOffset, 0), 0)
+        return makeCF(pos)
+    elseif place == "Behind" then
+        local lv = targetRoot.CFrame.LookVector
+        local flat = Vector3.new(lv.X, 0, lv.Z)
+        if flat.Magnitude < 0.001 then
+            flat = Vector3.new(0, 0, -1)
+        else
+            flat = flat.Unit
+        end
+        local pos = targetRoot.Position - flat * math.max(CFG.RemoteRageBehindOffset, 0.5)
+        return makeCF(pos)
+    end
+
+    return targetRoot.CFrame
+end
+
+local function remoteUpdateDeflection()
+    local fc = Remote.fighterCtrl
+    if not fc or not fc.Objects then return end
+    pcall(function()
+        for _, fighterObj in pairs(fc.Objects) do
+            local player = fighterObj.Player
+            if player then
+                if not fighterObj.Entity or not fighterObj.Entity:IsAlive() or fighterObj:Get("IsSpectating") then
+                    Remote.deflecting[player] = false
+                else
+                    local equipped = fighterObj.EquippedItem
+                    local isKatana = equipped and equipped.ViewModel and equipped.ViewModel.Name == "Katana"
+                    local isDeflecting = false
+                    if isKatana then
+                        local cd = equipped._attack_cooldown
+                        isDeflecting = (cd and cd > tick()) or false
+                    end
+                    Remote.deflecting[player] = isDeflecting
+                end
+            end
+        end
+    end)
+end
+
+local function remoteGetUseItem()
+    local repS = Remote.repS
+    if not repS then return nil end
+    local remotes = repS:FindFirstChild("Remotes")
+    local replication = remotes and remotes:FindFirstChild("Replication")
+    local fighter = replication and replication:FindFirstChild("Fighter")
+    return fighter and fighter:FindFirstChild("UseItem")
+end
+
+local function remoteStep()
+    if not CFG.RemoteRage then return end
+    if not Remote.ready then return end
+
+    remoteUpdateDeflection()
+
+    local char = LP.Character
+    local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return end
+
+    local targetPlayer, targetRoot, targetHead = remoteGetClosestTarget()
+    local hasEnemy = targetRoot ~= nil and targetHead ~= nil
+
+    if hasEnemy then
+        Remote.lastHead = targetHead
+        Remote.lastHeadCF = targetHead.CFrame
+        Remote.lastHeadPos = targetHead.Position
+    end
+
+    local now = tick()
+    local modeNow
+    if hasEnemy then
+        modeNow = "enemy"
+    elseif CFG.VoidHide then
+        modeNow = nil
+    else
+        modeNow = "void"
+    end
+
+    local moveCF = nil
+    if modeNow then
+        if modeNow ~= Remote.moveMode or not Remote.moveCF
+            or (now - Remote.lastMove) >= CFG.RemoteRageMoveInterval then
+            Remote.lastMove = now
+            if hasEnemy then
+                Remote.moveCF = remotePlaceCF(targetRoot, targetHead)
+            else
+                Remote.moveCF = CFrame.new(getRandomVoidPosition())
+            end
+            Remote.moveMode = modeNow
+        end
+        moveCF = Remote.moveCF
+
+        local oldCF = myRoot.CFrame
+        local oldVel = myRoot.Velocity
+        local oldRotVel = myRoot.RotVelocity
+        myRoot.Velocity = Vector3.zero
+        myRoot.RotVelocity = Vector3.zero
+        myRoot.CFrame = moveCF
+        RunService:BindToRenderStep("RivalsCheatRemoteRestore", 101, function()
+            if myRoot then
+                myRoot.CFrame = oldCF
+                myRoot.Velocity = oldVel
+                myRoot.RotVelocity = oldRotVel
+            end
+            RunService:UnbindFromRenderStep("RivalsCheatRemoteRestore")
+        end)
+    else
+        Remote.moveMode = nil
+        Remote.moveCF = nil
+    end
+
+    if hasEnemy and Remote.deflecting[targetPlayer] then return end
+    local fc = Remote.fighterCtrl
+    if not fc or not fc.LocalFighter then return end
+    local item = fc.LocalFighter.EquippedItem
+    if not item then return end
+    if tick() - Remote.lastFire < CFG.RemoteRageFireRate then return end
+    Remote.lastFire = tick()
+
+    local originCF = moveCF or myRoot.CFrame
+    local originPos = originCF.Position
+    local targetPos, targetCF, headRef
+    if hasEnemy then
+        targetPos = targetHead.Position
+        targetCF = targetHead.CFrame
+        headRef = targetHead
+    elseif Remote.lastHeadPos then
+        targetPos = Remote.lastHeadPos
+        targetCF = Remote.lastHeadCF or CFrame.new(Remote.lastHeadPos)
+        headRef = (Remote.lastHead and Remote.lastHead.Parent) and Remote.lastHead
+            or char:FindFirstChild("Head") or myRoot
+    else
+        targetPos = originPos + originCF.LookVector * 100
+        targetCF = CFrame.new(targetPos, targetPos + originCF.LookVector)
+        headRef = char:FindFirstChild("Head") or myRoot
+    end
+
+    local aimCF
+    if (originPos - targetPos).Magnitude < 0.001 then
+        aimCF = CFrame.lookAt(originPos, originPos + originCF.LookVector)
+    else
+        aimCF = CFrame.lookAt(originPos, targetPos)
+    end
+    local randomOffset = Vector3.new(
+        (math.random() - 0.5) * 0.1,
+        (math.random() - 0.5) * 0.1,
+        (math.random() - 0.5) * 0.1
+    )
+    local aimedPos = targetPos + randomOffset
+    local objSpaceHeadOffset = targetCF:ToObjectSpace(CFrame.new(aimedPos))
+    local cameradata = {}
+    cameradata[utf8.char(1)] = {
+        [utf8.char(0)] = Remote.util:EncodeCFrame(aimCF),
+        [utf8.char(1)] = Remote.util:EncodeCFrame(targetCF),
+        [utf8.char(2)] = headRef,
+        [utf8.char(3)] = Remote.util:EncodeCFrame(objSpaceHeadOffset),
+    }
+
+    local useItem = remoteGetUseItem()
+    if useItem then
+        pcall(function()
+            useItem:FireServer(item:Get("ObjectID"), Remote.enum:ToEnum("StartShooting"), cameradata, nil)
+        end)
+    end
+end
+
+RunService.Heartbeat:Connect(remoteStep)
+
+Players.PlayerRemoving:Connect(function(plr)
+    Remote.deflecting[plr] = nil
+end)
+
+-- ===== Silent Aim（CollectionService "Entity" タグ + GetEntitiesFromRaycast / UseItem.FireServer フック） =====
+-- 自動味方判定（EnvironmentID / TeamID）で敵のみを対象にする。
+local SILENT_TOKEN = {}
+local silentEnv = (type(getgenv) == "function") and getgenv() or _G
+pcall(function()
+    silentEnv.RivalsSilentAimOwner = SILENT_TOKEN
+end)
+
+local Silent = {
+    ready = false,
+    util = nil,
+    enum = nil,
+    gameplayUtil = nil,
+    reps = nil,
+    gunModule = nil,
+    origGunAiming = nil,
+    origGetEntities = nil,
+    raycastHooked = false,
+    fireHooked = false,
+    useItem = nil,
+    circle = nil,
+}
+
+local function silentOwnerOf(entity)
+    if not entity then return nil end
+    local ok, plr = pcall(function() return Players:GetPlayerFromCharacter(entity) end)
+    if ok and plr then return plr end
+    local node = entity.Parent
+    while node do
+        local ok2, p2 = pcall(function() return Players:GetPlayerFromCharacter(node) end)
+        if ok2 and p2 then return p2 end
+        node = node.Parent
+    end
+    return nil
+end
+
+-- チームチェック：同じ Environment にいて TeamID が違う相手（= isEnemy）だけを対象にする
+local function silentTarget()
+    local cam = workspace.CurrentCamera
+    if not cam then return nil end
+
+    -- 自分がラウンドに参加していないと敵味方を判定できないので対象なし
+    if not if_player_is_on_round_or_another(LP) then return nil end
+
+    local cs = game:GetService("CollectionService")
+    local ok, entities = pcall(function() return cs:GetTagged("Entity") end)
+    if not ok or type(entities) ~= "table" then return nil end
+
+    local center = cam.ViewportSize * 0.5
+    local fov = math.clamp(CFG.SilentAimFOV or 300, 10, 900)
+    local bestPart, bestDist = nil, fov
+    local myChar = LP.Character
+
+    for _, entity in ipairs(entities) do
+        if entity ~= nil and entity ~= myChar
+            and not (myChar ~= nil and entity:IsDescendantOf(myChar)) then
+            local owner = silentOwnerOf(entity)
+            -- 敵と判定できた相手だけを対象にする（味方・オーナー不明は除外）
+            if owner ~= nil and owner ~= LP and isEnemy(owner) then
+                local part = entity:FindFirstChild(CFG.SilentAimHitPart or "Head", true)
+                if part and part:IsA("BasePart") then
+                    local sp, onScreen = cam:WorldToViewportPoint(part.Position)
+                    if onScreen then
+                        local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                        if d < bestDist then
+                            bestDist = d
+                            bestPart = part
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return bestPart
+end
+
+local function silentCFD(origin, part)
+    local cf = part.CFrame
+    local d = {}
+    d[utf8.char(1)] = {
+        [utf8.char(0)] = Silent.util:EncodeCFrame(CFrame.lookAt(origin, part.Position)),
+        [utf8.char(1)] = Silent.util:EncodeCFrame(cf),
+        [utf8.char(2)] = part,
+        [utf8.char(3)] = Silent.util:EncodeCFrame(cf:ToObjectSpace(CFrame.new(part.Position))),
+    }
+    return d
+end
+
+local function silentResolve()
+    if Silent.ready then return true end
+    local ok = pcall(function()
+        local reps = game:GetService("ReplicatedStorage")
+        local modules = reps:FindFirstChild("Modules") or reps:WaitForChild("Modules", 5)
+        if not modules then error("Modules not found") end
+        local utilMod = modules:FindFirstChild("Utility") or modules:WaitForChild("Utility", 5)
+        local enumMod = modules:FindFirstChild("EnumLibrary") or modules:WaitForChild("EnumLibrary", 5)
+        local guMod = modules:FindFirstChild("GameplayUtility") or modules:WaitForChild("GameplayUtility", 5)
+        if not utilMod or not enumMod or not guMod then error("Modules missing") end
+
+        local U = require(utilMod)
+        local EL = require(enumMod)
+        local GU = require(guMod)
+        if type(U) ~= "table" or type(EL) ~= "table" or type(GU) ~= "table" then error("bad modules") end
+
+        Silent.reps = reps
+        Silent.util = U
+        Silent.enum = EL
+        Silent.gameplayUtil = GU
+        Silent.ready = true
+    end)
+    return ok and Silent.ready
+end
+
+local function silentTryGun()
+    if Silent.gunModule then return end
+    pcall(function()
+        local ps = LP:FindFirstChild("PlayerScripts")
+        local mods = ps and ps:FindFirstChild("Modules")
+        local itemTypes = mods and mods:FindFirstChild("ItemTypes")
+        local gunMod = itemTypes and itemTypes:FindFirstChild("Gun")
+        if not gunMod then return end
+        local gun = require(gunMod)
+        if type(gun) ~= "table" or type(gun.IsFullyAiming) ~= "function" then return end
+        local orig = gun.IsFullyAiming
+        Silent.gunModule = gun
+        Silent.origGunAiming = orig
+        gun.IsFullyAiming = function(...)
+            if CFG.SilentAim then return true end
+            return orig(...)
+        end
+    end)
+end
+
+local function silentHookRaycast()
+    if Silent.raycastHooked then return end
+    local GU = Silent.gameplayUtil
+    if not GU then return end
+    local orig = GU.GetEntitiesFromRaycast
+    if type(orig) ~= "function" then return end
+    Silent.origGetEntities = orig
+    GU.GetEntitiesFromRaycast = function(self, envID, params, origin, dir, maxDist, ...)
+        if silentEnv.RivalsSilentAimOwner == SILENT_TOKEN and CFG.SilentAim and Silent.util then
+            local ok, t = pcall(silentTarget)
+            if ok and t then
+                local dist = (t.Position - origin).Magnitude
+                if dist > 0.001 then
+                    dir = (t.Position - origin).Unit
+                end
+                if dist > maxDist then maxDist = dist + 5 end
+            end
+        end
+        return orig(self, envID, params, origin, dir, maxDist, ...)
+    end
+    Silent.raycastHooked = true
+end
+
+local function silentHookFireServer()
+    if Silent.fireHooked then return end
+    local reps = Silent.reps
+    if not reps then return end
+    local remotes = reps:FindFirstChild("Remotes")
+    local replication = remotes and remotes:FindFirstChild("Replication")
+    local fighter = replication and replication:FindFirstChild("Fighter")
+    local useItem = fighter and fighter:FindFirstChild("UseItem")
+    if not useItem then return end
+    if type(hookfunction) ~= "function" or type(newcclosure) ~= "function" then return end
+    Silent.useItem = useItem
+    local ok = pcall(function()
+        local hook
+        hook = hookfunction(useItem.FireServer, newcclosure(function(self, objID, enumVal, camdata, extra)
+            if silentEnv.RivalsSilentAimOwner == SILENT_TOKEN and CFG.SilentAim
+                and not CFG.RemoteRage and Silent.util and Silent.enum then
+                local okT, result = pcall(function()
+                    if enumVal ~= Silent.enum:ToEnum("StartShooting") then return nil end
+                    local char = LP.Character
+                    local root = char and char:FindFirstChild("HumanoidRootPart")
+                    if not root then return nil end
+                    local t = silentTarget()
+                    if not t then return nil end
+                    return silentCFD(root.Position, t)
+                end)
+                if okT and result ~= nil then
+                    camdata = result
+                end
+            end
+            return hook(self, objID, enumVal, camdata, extra)
+        end))
+        Silent.fireHooked = true
+    end)
+    return ok
+end
+
+local function silentCleanup()
+    if Silent.circle then
+        pcall(function()
+            Silent.circle.Visible = false
+            Silent.circle:Remove()
+        end)
+        Silent.circle = nil
+    end
+    if Silent.gunModule and Silent.origGunAiming then
+        pcall(function() Silent.gunModule.IsFullyAiming = Silent.origGunAiming end)
+    end
+    Silent.gunModule = nil
+    Silent.origGunAiming = nil
+
+    if Silent.gameplayUtil and Silent.origGetEntities then
+        pcall(function() Silent.gameplayUtil.GetEntitiesFromRaycast = Silent.origGetEntities end)
+    end
+    Silent.origGetEntities = nil
+    Silent.raycastHooked = false
+
+    if Silent.useItem and type(restorefunction) == "function" then
+        pcall(restorefunction, Silent.useItem.FireServer)
+    end
+    Silent.fireHooked = false
+
+    if silentEnv.RivalsSilentAimOwner == SILENT_TOKEN then
+        silentEnv.RivalsSilentAimOwner = nil
+    end
+    silentEnv.RivalsSilentAimCleanup = nil
+end
+
+silentEnv.RivalsSilentAimCleanup = silentCleanup
+
+local function silentTick()
+    if not CFG.SilentAim then return end
+    if not Silent.ready then
+        if not silentResolve() then return end
+    end
+    if not Silent.gunModule then silentTryGun() end
+    if not Silent.raycastHooked then silentHookRaycast() end
+    if not Silent.fireHooked then silentHookFireServer() end
+end
+
+local function silentEnsureCircle()
+    if Silent.circle then return Silent.circle end
+    local ok, circle = pcall(function()
+        local c = Drawing.new("Circle")
+        c.Color = Color3.fromRGB(255, 255, 255)
+        c.Thickness = 1
+        c.Filled = false
+        c.Visible = false
+        return c
+    end)
+    if ok and circle then
+        Silent.circle = circle
+    end
+    return Silent.circle
+end
+
+RunService:BindToRenderStep("RivalsCheatSilentFov", Enum.RenderPriority.Camera.Value + 2, function()
+    if not CFG.SilentAim or not CFG.SilentAimShowFOV then
+        if Silent.circle then
+            pcall(function() Silent.circle.Visible = false end)
+        end
+        return
+    end
+    local c = silentEnsureCircle()
+    if not c then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    pcall(function()
+        c.Position = cam.ViewportSize / 2
+        c.Radius = math.clamp(CFG.SilentAimFOV or 300, 10, 900)
+        c.Visible = true
+    end)
+end)
+
+-- ===== Infinite Double Jump =====
+local DJ = {
+    controller = nil,
+    fighter = nil,
+    addedConn = nil,
+    originals = setmetatable({}, { __mode = "k" }),
+}
+
+local function resolveFighterController()
+    if Remote.fighterCtrl then return Remote.fighterCtrl end
+    if DJ.controller then return DJ.controller end
+    local ok, controller = pcall(function()
+        local playerScripts = LP:FindFirstChild("PlayerScripts")
+        local controllers = playerScripts and playerScripts:FindFirstChild("Controllers")
+        local module = controllers and controllers:FindFirstChild("FighterController")
+        if not module then return nil end
+        local res = require(module)
+        if type(res) ~= "table" then return nil end
+        return res
+    end)
+    if ok and controller then
+        DJ.controller = controller
+        return controller
+    end
+    return nil
+end
+
+local function resolveLocalFighter(controller)
+    if not controller then return nil end
+    if controller.LocalFighter then return controller.LocalFighter end
+    if type(controller.GetFighter) ~= "function" then return nil end
+    local ok, fighter = pcall(function() return controller:GetFighter(LP) end)
+    if ok and fighter then return fighter end
+    if LP.Character then
+        ok, fighter = pcall(function() return controller:GetFighter(LP.Character) end)
+        if ok and fighter then return fighter end
+    end
+    return nil
+end
+
+local function applyInfiniteDoubleJumps(item)
+    if type(item) ~= "table" then return false end
+    local info = item.Info
+    if type(info) ~= "table" then return false end
+    if DJ.originals[info] == nil then
+        local cur = rawget(info, "MaxDoubleJumps")
+        DJ.originals[info] = (cur == nil) and false or cur
+    end
+    rawset(info, "MaxDoubleJumps", CFG.MaxDoubleJumps)
+    return true
+end
+
+local function disconnectDoubleJumpSignals()
+    if DJ.addedConn then
+        pcall(function() DJ.addedConn:Disconnect() end)
+        DJ.addedConn = nil
+    end
+    DJ.fighter = nil
+end
+
+local function restoreDoubleJumps()
+    for info, orig in pairs(DJ.originals) do
+        if orig == false then
+            rawset(info, "MaxDoubleJumps", nil)
+        else
+            rawset(info, "MaxDoubleJumps", orig)
+        end
+        DJ.originals[info] = nil
+    end
+end
+
+local function refreshInfiniteDoubleJumps()
+    if not CFG.InfDoubleJump then return false end
+    local controller = resolveFighterController()
+    if not controller then return false end
+    local fighter = resolveLocalFighter(controller)
+    if not fighter then return false end
+
+    if fighter ~= DJ.fighter then
+        disconnectDoubleJumpSignals()
+        DJ.fighter = fighter
+        if fighter.ItemAdded and type(fighter.ItemAdded.Connect) == "function" then
+            DJ.addedConn = fighter.ItemAdded:Connect(function(item)
+                if CFG.InfDoubleJump then
+                    applyInfiniteDoubleJumps(item)
+                end
+            end)
+            djShared[DJ_SHARED_KEY] = { added = DJ.addedConn }
+        end
+    end
+
+    if type(fighter.Items) ~= "table" then return false end
+    for _, item in pairs(fighter.Items) do
+        applyInfiniteDoubleJumps(item)
+    end
+    return true
+end
+
+-- ===== All Unlock（コスメティック全解放） =====
+local COS_FOLDER = "Cryptic Hub"
+local COS_FILE = COS_FOLDER .. "/Rivals Cosmetics.json"
+
+local Cosmetics = {
+    alive = false,
+    modulesReady = false,
+    lib = nil,
+    replicated = nil,
+    vmClass = nil,
+    pdc = nil,
+    viewModels = nil,
+    classes = nil,
+    equipRemote = nil,
+    oldGet = nil,
+    oldVmGet = nil,
+    saved = {},
+    added = {},
+    slots = { Skin = true, Wrap = true, Charm = true, Finisher = true },
+    scripted = { Wrap = true, Charm = true },
+    swaps = {},
+    swapping = {},
+    moduleCache = {},
+    modelCache = {},
+}
+
+local function cosEnv()
+    if type(getgenv) == "function" then
+        local ok, e = pcall(getgenv)
+        if ok and type(e) == "table" then return e end
+    end
+    return _G
+end
+
+local function cosChild(parent, ...)
+    local node = parent
+    for _, name in ipairs({ ... }) do
+        if not node then return nil end
+        node = node:FindFirstChild(name) or node:WaitForChild(name, 1)
+        if not node then return nil end
+    end
+    return node
+end
+
+local function cosResolveModules()
+    local ok = pcall(function()
+        local rs = game:GetService("ReplicatedStorage")
+        local scripts = LP:FindFirstChild("PlayerScripts") or LP:WaitForChild("PlayerScripts", 1)
+        if not scripts then error("no PlayerScripts") end
+
+        local libModule = cosChild(rs, "Modules", "CosmeticLibrary")
+        local replicatedModule = cosChild(rs, "Modules", "ReplicatedClass")
+        local vmModule = cosChild(scripts, "Modules", "ClientReplicatedClasses", "ClientFighter", "ClientItem", "ClientViewModel")
+        local pdcModule = cosChild(scripts, "Controllers", "PlayerDataController")
+        local viewModels = cosChild(scripts, "Assets", "ViewModels")
+        local classes = cosChild(scripts, "Modules", "ViewModels")
+        local equipRemote = cosChild(rs, "Remotes", "Data", "EquipCosmetic")
+
+        if not (libModule and replicatedModule and vmModule and pdcModule
+            and viewModels and classes and equipRemote) then
+            error("modules not ready")
+        end
+
+        local lib = require(libModule)
+        local replicated = require(replicatedModule)
+        local vmClass = require(vmModule)
+        local pdc = require(pdcModule)
+
+        if type(lib) ~= "table" or type(lib.Cosmetics) ~= "table" then error("bad lib") end
+        if type(replicated) ~= "table" then error("bad replicated") end
+        if type(vmClass) ~= "table" then error("bad vm") end
+        if type(pdc) ~= "table" then error("bad pdc") end
+
+        Cosmetics.lib = lib
+        Cosmetics.replicated = replicated
+        Cosmetics.vmClass = vmClass
+        Cosmetics.pdc = pdc
+        Cosmetics.viewModels = viewModels
+        Cosmetics.classes = classes
+        Cosmetics.equipRemote = equipRemote
+        Cosmetics.modulesReady = true
+    end)
+    return ok and Cosmetics.modulesReady
+end
+
+local function cosGet(key)
+    local pdc = Cosmetics.pdc
+    if not pdc or not pdc.CurrentData then return nil end
+    local ok, v = pcall(function() return pdc.CurrentData:Get(key) end)
+    if ok then return v end
+    return nil
+end
+
+local function cosForeignFighter(object)
+    if type(object) ~= "table" then return false end
+    local item = rawget(object, "ClientItem") or object
+    local fighter = type(item) == "table" and rawget(item, "ClientFighter")
+    if type(fighter) ~= "table" then return false end
+    local owner = rawget(fighter, "Player")
+    return owner ~= nil and owner ~= LP
+end
+
+local function cosForeignArgs(...)
+    for i = 1, math.min(select("#", ...), 3) do
+        if cosForeignFighter((select(i, ...))) then
+            return true
+        end
+    end
+    return false
+end
+
+local function cosBaseOf(name)
+    local lib = Cosmetics.lib
+    local cosmetic = lib and lib.Cosmetics and lib.Cosmetics[name]
+    if cosmetic and cosmetic.Type == "Skin" and cosmetic.ItemName then
+        return cosmetic.ItemName
+    end
+    return name
+end
+
+local function cosModuleOf(name)
+    local cached = Cosmetics.moduleCache[name]
+    if cached == nil then
+        local classes = Cosmetics.classes
+        local found = classes and classes:FindFirstChild(name, true)
+        cached = found and found:IsA("ModuleScript") and found or false
+        Cosmetics.moduleCache[name] = cached
+    end
+    return cached or nil
+end
+
+local function cosHasModel(name)
+    local cached = Cosmetics.modelCache[name]
+    if cached == nil then
+        local vm = Cosmetics.viewModels
+        cached = vm ~= nil and vm:FindFirstChild(name, true) ~= nil
+        Cosmetics.modelCache[name] = cached
+    end
+    return cached
+end
+
+local function cosSkinClassFor(weapon, skin)
+    local defaultModule = cosModuleOf(weapon)
+    local skinModule = skin and cosModuleOf(skin.Name)
+    if not (defaultModule and skinModule and cosHasModel(skin.Name)) then return end
+    if skinModule.Parent ~= defaultModule.Parent and skinModule.Parent ~= defaultModule then return end
+    local loaded, skinClass = pcall(require, skinModule)
+    if loaded and type(skinClass) == "table" and type(skinClass.new) == "function" then
+        return skinClass
+    end
+end
+
+local function cosWantedSkin(weapon)
+    local picks = Cosmetics.saved[weapon]
+    local skin = picks and picks.Skin
+    if not skin then return false end
+    if cosSkinClassFor(weapon, skin) or (not cosModuleOf(skin.Name) and cosHasModel(skin.Name)) then
+        return skin.Name
+    end
+    return false
+end
+
+local function cosInstallSwap(weapon)
+    if Cosmetics.swaps[weapon] then return end
+    local defaultModule = cosModuleOf(weapon)
+    if not defaultModule then return end
+    local ok, class = pcall(require, defaultModule)
+    if not ok or type(class) ~= "table" or type(class.new) ~= "function" then return end
+    local origNew = class.new
+    Cosmetics.swaps[weapon] = { class = class, origNew = origNew, own = rawget(class, "new") ~= nil }
+    class.new = function(...)
+        local thread = coroutine.running()
+        local mine = Cosmetics.alive and not Cosmetics.swapping[thread] and not cosForeignArgs(...)
+        local picks = mine and Cosmetics.saved[weapon]
+        local skin = picks and picks.Skin
+        local skinClass = skin and cosSkinClassFor(weapon, skin)
+        if skinClass then
+            Cosmetics.swapping[thread] = { weapon = weapon, skin = skin.Name }
+            local built, object = pcall(skinClass.new, ...)
+            Cosmetics.swapping[thread] = nil
+            if built then
+                if type(object) == "table" then
+                    rawset(object, "_rivalsSkin", skin.Name)
+                end
+                return object
+            end
+        end
+        local object = origNew(...)
+        if mine and type(object) == "table" then
+            rawset(object, "_rivalsSkin", not skinClass and cosWantedSkin(weapon))
+        end
+        return object
+    end
+end
+
+local function cosRebuildHeld(weapon)
+    if not Cosmetics.alive then return end
+    if type(getgc) ~= "function" then return end
+    local wanted = cosWantedSkin(weapon)
+    local ok, gc = pcall(getgc, true)
+    if not ok or type(gc) ~= "table" then return end
+    for _, obj in ipairs(gc) do
+        if type(obj) == "table" and type(rawget(obj, "Data")) == "table"
+            and rawget(obj, "Model") and not rawget(obj, "_destroyed") then
+            local item = rawget(obj, "ClientItem")
+            if type(item) == "table" and rawget(item, "ViewModel") == obj
+                and cosBaseOf(obj.Data.Name) == weapon and not cosForeignFighter(obj)
+                and (rawget(obj, "_rivalsSkin") or false) ~= wanted then
+                local swap = Cosmetics.swaps[weapon]
+                local class = swap and swap.class or getmetatable(obj)
+                local serial = rawget(obj, "_serial")
+                if type(class) == "table" and type(class.new) == "function" and serial then
+                    pcall(function()
+                        if type(setthreadidentity) == "function" then setthreadidentity(2) end
+                        local fresh = class.new(serial, item)
+                        if type(fresh) == "table" then
+                            if rawget(fresh, "_rivalsSkin") == nil then
+                                rawset(fresh, "_rivalsSkin", wanted)
+                            end
+                            item.ViewModel = fresh
+                            pcall(obj.Destroy, obj)
+                        end
+                    end)
+                end
+            end
+        end
+    end
+end
+
+local function cosRefreshHeld(weapon, slot)
+    if slot ~= "Wrap" and slot ~= "Charm" then return end
+    if type(getgc) ~= "function" then return end
+    local ok, gc = pcall(getgc, true)
+    if not ok or type(gc) ~= "table" then return end
+    for _, obj in ipairs(gc) do
+        if type(obj) == "table" and type(rawget(obj, "Data")) == "table"
+            and rawget(obj, "ClientItem") and rawget(obj, "Model")
+            and not rawget(obj, "_destroyed") and not cosForeignFighter(obj)
+            and cosBaseOf(obj.Data.Name) == weapon then
+            local entry = Cosmetics.saved[weapon] and Cosmetics.saved[weapon][slot]
+            obj.Data[slot] = entry
+            local signal = obj._value_changed_events and obj._value_changed_events[slot]
+            if signal then
+                pcall(signal.Fire, signal, entry)
+            end
+            if slot == "Wrap" and obj._UpdateWrap then
+                pcall(obj._UpdateWrap, obj)
+            end
+        end
+    end
+end
+
+local function cosFlush()
+    pcall(function()
+        if type(isfolder) ~= "function" or type(makefolder) ~= "function"
+            or type(writefile) ~= "function" then return end
+        if not isfolder(COS_FOLDER) then
+            makefolder(COS_FOLDER)
+        end
+        writefile(COS_FILE, game:GetService("HttpService"):JSONEncode(Cosmetics.saved))
+    end)
+end
+
+local function cosFind(weapon)
+    local list = cosGet("WeaponInventory")
+    if not list then return end
+    for _, w in pairs(list) do
+        if w.Name == weapon then
+            return w
+        end
+    end
+end
+
+local function cosEquip(weapon, slot, name, extra)
+    local w = cosFind(weapon)
+    if not w then return false end
+    local entry
+    if name then
+        entry = { Name = name, Inverted = slot == "Wrap" and extra and extra.IsInverted or nil }
+    end
+    w[slot] = entry
+    Cosmetics.saved[weapon] = Cosmetics.saved[weapon] or {}
+    Cosmetics.saved[weapon][slot] = entry
+    if slot == "Skin" then
+        cosInstallSwap(weapon)
+        task.spawn(cosRebuildHeld, weapon)
+    end
+    cosFlush()
+    cosRefreshHeld(weapon, slot)
+    return true
+end
+
+local cosStop
+
+local function cosApply()
+    local lib = Cosmetics.lib
+    local replicated = Cosmetics.replicated
+    local vmClass = Cosmetics.vmClass
+    local equipRemote = Cosmetics.equipRemote
+
+    local inv = cosGet("CosmeticInventory")
+    if not inv then return false end
+
+    Cosmetics.added = {}
+    for name in pairs(lib.Cosmetics) do
+        if inv[name] == nil then
+            inv[name] = true
+            Cosmetics.added[name] = true
+        end
+    end
+
+    Cosmetics.saved = {}
+    pcall(function()
+        if type(isfile) == "function" and type(readfile) == "function" and isfile(COS_FILE) then
+            local http = game:GetService("HttpService")
+            local decoded = http:JSONDecode(readfile(COS_FILE))
+            if type(decoded) == "table" then
+                Cosmetics.saved = decoded
+            end
+        end
+    end)
+
+    for weapon, picks in pairs(Cosmetics.saved) do
+        if type(picks) == "table" then
+            local w = cosFind(weapon)
+            if w then
+                for slot, entry in pairs(picks) do
+                    if Cosmetics.slots[slot] and type(entry) == "table"
+                        and entry.Name and lib.Cosmetics[entry.Name] then
+                        w[slot] = entry
+                    end
+                end
+            end
+        end
+    end
+
+    Cosmetics.moduleCache = {}
+    Cosmetics.modelCache = {}
+    Cosmetics.swaps = {}
+    Cosmetics.swapping = {}
+    Cosmetics.alive = true
+
+    for weapon, picks in pairs(Cosmetics.saved) do
+        if type(picks) == "table" and picks.Skin then
+            cosInstallSwap(weapon)
+        end
+    end
+
+    -- ReplicatedClass.Get フック
+    local oldGet = rawget(replicated, "Get") or replicated.Get
+    Cosmetics.oldGet = oldGet
+    if oldGet then
+        replicated.Get = function(self, key)
+            if Cosmetics.alive and Cosmetics.slots[key] and not cosForeignFighter(self) then
+                local data = rawget(self, "Data")
+                local picks = data and Cosmetics.saved[cosBaseOf(data.Name)]
+                local entry = picks and picks[key]
+                if entry ~= nil then
+                    return entry
+                end
+                if data and data.Name ~= nil and Cosmetics.scripted[key] then
+                    return nil
+                end
+            end
+            return oldGet(self, key)
+        end
+    end
+
+    -- ClientViewModel.Get フック
+    local oldVmGet = rawget(vmClass, "Get")
+    Cosmetics.oldVmGet = oldVmGet
+    vmClass.Get = function(self, key)
+        if Cosmetics.alive and key == "Name" and not cosForeignFighter(self) then
+            local data = rawget(self, "Data")
+            if data then
+                local weapon = cosBaseOf(data.Name)
+                local active = Cosmetics.swapping[coroutine.running()]
+                if active and active.weapon == weapon then
+                    return active.skin
+                end
+                local picks = Cosmetics.saved[weapon]
+                local skin = picks and picks.Skin
+                if skin and not cosModuleOf(skin.Name) and cosHasModel(skin.Name)
+                    and (data.Name == weapon or not cosModuleOf(data.Name)) then
+                    return skin.Name
+                end
+            end
+        end
+        return (oldVmGet or oldGet or replicated.Get)(self, key)
+    end
+
+    -- EquipCosmetic の FireServer を横取り
+    local env = cosEnv()
+    env.RivalsEquipHandler = function(self, ...)
+        if not Cosmetics.alive or self ~= equipRemote then return false end
+        local weapon, slot, name, extra = ...
+        return Cosmetics.slots[slot] and (name == nil or lib.Cosmetics[name])
+            and cosEquip(weapon, slot, name, extra) or false
+    end
+
+    if not env.RivalsNamecallOriginal
+        and type(hookmetamethod) == "function"
+        and type(newcclosure) == "function" then
+        local ok = pcall(function()
+            env.RivalsNamecallOriginal = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                local handler = env.RivalsEquipHandler
+                local caller = false
+                if type(checkcaller) == "function" then
+                    local okc, res = pcall(checkcaller)
+                    caller = okc and res or false
+                end
+                local method
+                if type(getnamecallmethod) == "function" then
+                    local okm, m = pcall(getnamecallmethod)
+                    method = okm and m or nil
+                end
+                if handler and not caller and method == "FireServer" and handler(self, ...) then
+                    return
+                end
+                return env.RivalsNamecallOriginal(self, ...)
+            end))
+        end)
+        if not ok then
+            env.RivalsNamecallOriginal = nil
+        end
+    end
+
+    env.RivalsCosmeticsCleanup = cosStop
+
+    task.spawn(function()
+        for weapon, picks in pairs(Cosmetics.saved) do
+            if type(picks) == "table" and picks.Skin then
+                cosRebuildHeld(weapon)
+            end
+            cosRefreshHeld(weapon, "Wrap")
+            cosRefreshHeld(weapon, "Charm")
+        end
+    end)
+
+    return true
+end
+
+cosStop = function()
+    if not Cosmetics.alive and not Cosmetics.modulesReady then return end
+    Cosmetics.alive = false
+    local env = cosEnv()
+    env.RivalsEquipHandler = nil
+
+    pcall(function()
+        if Cosmetics.replicated and Cosmetics.oldGet then
+            Cosmetics.replicated.Get = Cosmetics.oldGet
+        end
+    end)
+    pcall(function()
+        if Cosmetics.vmClass and Cosmetics.oldVmGet ~= nil then
+            Cosmetics.vmClass.Get = Cosmetics.oldVmGet
+        end
+    end)
+    for _, swap in pairs(Cosmetics.swaps) do
+        pcall(function()
+            if swap.own then
+                swap.class.new = swap.origNew
+            else
+                swap.class.new = nil
+            end
+        end)
+    end
+
+    local cur = cosGet("CosmeticInventory")
+    if cur then
+        for name in pairs(Cosmetics.added) do
+            cur[name] = nil
+        end
+    end
+
+    Cosmetics.added = {}
+    Cosmetics.swaps = {}
+    Cosmetics.swapping = {}
+    Cosmetics.oldGet = nil
+    Cosmetics.oldVmGet = nil
+    Cosmetics.modulesReady = false
+    env.RivalsCosmeticsCleanup = nil
+end
+
+local function cosTick()
+    if not CFG.AllUnlock then
+        if Cosmetics.alive or Cosmetics.modulesReady then
+            pcall(cosStop)
+        end
+        return
+    end
+    if Cosmetics.alive then return end
+    if not Cosmetics.modulesReady then
+        if not cosResolveModules() then return end
+    end
+    if not cosGet("CosmeticInventory") or not cosGet("WeaponInventory") then return end
+    local ok = pcall(cosApply)
+    if not ok then
+        Cosmetics.modulesReady = false
+    end
+end
+
+-- ===== GUI =====
+local IS_TOUCH = UIS.TouchEnabled
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "RivalsCheatGui"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = false
+local ok = pcall(function() gui.Parent = game:GetService("CoreGui") end)
+if not ok or not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
+
+local COL_BG   = Color3.fromRGB(14, 14, 18)
+local COL_TEXT = Color3.fromRGB(240, 240, 245)
+local COL_ON   = Color3.fromRGB(110, 255, 150)
+local COL_OFF  = Color3.fromRGB(150, 150, 160)
+local COL_ROW  = Color3.fromRGB(30, 30, 38)
+local COL_ACTIVE = Color3.fromRGB(56, 56, 78)
+local COL_ENEMY = Color3.fromRGB(255, 110, 110)
+
+-- ===== Config 自動保存の状態 =====
+local configReady = false
+local configDirty = false
+local saveConfig, loadConfig
+
+local function markConfigDirty()
+    if not configReady or configDirty then return end
+    configDirty = true
+    task.delay(0.6, function()
+        configDirty = false
+        if configReady and saveConfig then
+            saveConfig(true)
+        end
+    end)
+end
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Name = "ToggleUIBtn"
+toggleBtn.Size = UDim2.fromOffset(44, 44)
+toggleBtn.AnchorPoint = Vector2.new(1, 0)
+toggleBtn.Position = UDim2.new(1, -10, 0, 8)
+toggleBtn.BackgroundColor3 = COL_BG
+toggleBtn.BackgroundTransparency = 0.15
+toggleBtn.BorderSizePixel = 0
+toggleBtn.Text = "X"
+toggleBtn.TextColor3 = COL_TEXT
+toggleBtn.TextSize = 16
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.AutoButtonColor = true
+toggleBtn.Parent = gui
+
+local toggleCorner = Instance.new("UICorner")
+toggleCorner.CornerRadius = UDim.new(0, 10)
+toggleCorner.Parent = toggleBtn
+
+local panel = Instance.new("Frame")
+panel.Name = "Panel"
+panel.Size = UDim2.fromOffset(360, 620)
+panel.AnchorPoint = Vector2.new(1, 0)
+panel.Position = UDim2.new(1, -10, 0, 58)
+panel.BackgroundColor3 = COL_BG
+panel.BackgroundTransparency = 0.15
+panel.BorderSizePixel = 0
+panel.Parent = gui
+
+local panelCorner = Instance.new("UICorner")
+panelCorner.CornerRadius = UDim.new(0, 10)
+panelCorner.Parent = panel
+
+-- ===== 上部ドラッグバー（長押しでUI移動） =====
+local dragBar = Instance.new("TextButton")
+dragBar.Name = "DragBar"
+dragBar.Position = UDim2.new(0, 8, 0, 4)
+dragBar.Size = UDim2.new(1, -16, 0, 26)
+dragBar.BackgroundColor3 = Color3.fromRGB(24, 24, 32)
+dragBar.BackgroundTransparency = 0.25
+dragBar.BorderSizePixel = 0
+dragBar.AutoButtonColor = false
+dragBar.Active = true
+dragBar.Text = ""
+dragBar.Parent = panel
+
+local dragBarCorner = Instance.new("UICorner")
+dragBarCorner.CornerRadius = UDim.new(0, 6)
+dragBarCorner.Parent = dragBar
+
+local dragTitle = Instance.new("TextLabel")
+dragTitle.BackgroundTransparency = 1
+dragTitle.Position = UDim2.new(0, 8, 0, 0)
+dragTitle.Size = UDim2.new(1, -100, 1, 0)
+dragTitle.Font = Enum.Font.GothamBold
+dragTitle.TextSize = 14
+dragTitle.TextXAlignment = Enum.TextXAlignment.Left
+dragTitle.TextColor3 = COL_TEXT
+dragTitle.Text = "RIVALS Cheat"
+dragTitle.Active = false
+dragTitle.Parent = dragBar
+
+local dragHint = Instance.new("TextLabel")
+dragHint.BackgroundTransparency = 1
+dragHint.AnchorPoint = Vector2.new(1, 0)
+dragHint.Position = UDim2.new(1, -6, 0, 0)
+dragHint.Size = UDim2.fromOffset(90, 26)
+dragHint.Font = Enum.Font.Gotham
+dragHint.TextSize = 9
+dragHint.TextXAlignment = Enum.TextXAlignment.Right
+dragHint.TextColor3 = COL_OFF
+dragHint.Text = "長押しで移動"
+dragHint.Active = false
+dragHint.Parent = dragBar
+
+local dragInput = nil
+local dragLastPos = Vector2.new(0, 0)
+local dragStartInputPos = Vector2.new(0, 0)
+local dragStartPanelPos = Vector2.new(0, 0)
+local dragMode = false
+local dragHoldToken = 0
+
+local function finishDrag()
+    dragMode = false
+    dragInput = nil
+    dragHoldToken = dragHoldToken + 1
+    dragHint.Text = "長押しで移動"
+end
+
+local function applyDrag()
+    if not dragMode then return end
+    local delta = dragLastPos - dragStartInputPos
+    local cam = workspace.CurrentCamera
+    local viewSize = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    local w = panel.AbsoluteSize.X
+    local h = panel.AbsoluteSize.Y
+    local tx = math.clamp(dragStartPanelPos.X + delta.X, 0, math.max(0, viewSize.X - w))
+    local ty = math.clamp(dragStartPanelPos.Y + delta.Y, 0, math.max(0, viewSize.Y - h))
+    panel.Position = UDim2.fromOffset(tx + w, ty)
+end
+
+dragBar.InputBegan:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.Touch
+        and input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+        return
+    end
+    dragInput = input
+    dragLastPos = input.Position
+    dragHoldToken = dragHoldToken + 1
+    local token = dragHoldToken
+    task.delay(0.3, function()
+        if dragInput ~= input or token ~= dragHoldToken then return end
+        dragMode = true
+        dragStartInputPos = dragLastPos
+        dragStartPanelPos = panel.AbsolutePosition
+        dragHint.Text = "移動中"
+    end)
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if dragInput == nil or input ~= dragInput then return end
+    dragLastPos = input.Position
+    applyDrag()
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input == dragInput then
+        finishDrag()
+    end
+end)
+
+-- ===== タブバー =====
+local TABS = { "Combat", "Rage", "Misc", "ESP", "Character", "Keybind" }
+local tabButtons = {}
+local pages = {}
+
+local tabBar = Instance.new("Frame")
+tabBar.Name = "TabBar"
+tabBar.BackgroundTransparency = 1
+tabBar.Position = UDim2.new(0, 8, 0, 32)
+tabBar.Size = UDim2.new(1, -16, 0, 28)
+tabBar.Parent = panel
+
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Padding = UDim.new(0, 4)
+tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+tabLayout.Parent = tabBar
+
+local function makePage(name)
+    local p = Instance.new("ScrollingFrame")
+    p.Name = "Page_" .. name
+    p.Position = UDim2.new(0, 6, 0, 64)
+    p.Size = UDim2.new(1, -12, 1, -70)
+    p.BackgroundTransparency = 1
+    p.BorderSizePixel = 0
+    p.ScrollBarThickness = 4
+    p.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 110)
+    p.CanvasSize = UDim2.new(0, 0, 0, 0)
+    p.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    p.Visible = false
+    p.Parent = panel
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 6)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = p
+
+    pages[name] = p
+    return p
+end
+
+local showTab
+for i, name in ipairs(TABS) do
+    makePage(name)
+
+    local b = Instance.new("TextButton")
+    b.Name = "Tab_" .. name
+    b.LayoutOrder = i
+    b.Size = UDim2.new(0.166, -4, 1, 0)
+    b.BackgroundColor3 = COL_ROW
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = true
+    b.Text = name
+    b.TextColor3 = COL_OFF
+    b.TextSize = 9
+    b.Font = Enum.Font.GothamBold
+    b.Parent = tabBar
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = b
+
+    tabButtons[name] = b
+    b.Activated:Connect(function()
+        showTab(name)
+    end)
+end
+
+function showTab(name)
+    for n, p in pairs(pages) do
+        p.Visible = (n == name)
+        if p.Visible then
+            p.CanvasPosition = Vector2.new(0, 0)
+        end
+    end
+    for n, b in pairs(tabButtons) do
+        if n == name then
+            b.BackgroundColor3 = COL_ACTIVE
+            b.TextColor3 = COL_ON
+        else
+            b.BackgroundColor3 = COL_ROW
+            b.TextColor3 = COL_OFF
+        end
+    end
+end
+
+-- ===== 行を作るヘルパー =====
+local rowLabels = {}
+local editBoxes = {}
+local keyBoxes = {}
+
+local function newCounter()
+    local n = 0
+    return function()
+        n = n + 1
+        return n
+    end
+end
+
+local function makeHeader(page, order, text)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -8, 0, 16)
+    lbl.LayoutOrder = order
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextColor3 = Color3.fromRGB(170, 170, 190)
+    lbl.Text = text
+    lbl.Parent = page
+end
+
+local function makeRow(page, order, key, onClick)
+    local b = Instance.new("TextButton")
+    b.Name = key .. "Btn"
+    b.Size = UDim2.new(1, -8, 0, 38)
+    b.LayoutOrder = order
+    b.BackgroundColor3 = COL_ROW
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = true
+    b.Text = ""
+    b.Parent = page
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 8)
+    c.Parent = b
+
+    local lbl = Instance.new("TextLabel")
+    lbl.BackgroundTransparency = 1
+    lbl.Position = UDim2.new(0, 12, 0, 0)
+    lbl.Size = UDim2.new(1, -24, 1, 0)
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 14
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextColor3 = COL_OFF
+    lbl.Text = key .. "  [OFF]"
+    lbl.Active = false
+    lbl.Parent = b
+
+    rowLabels[key] = lbl
+    b.Activated:Connect(onClick)
+end
+
+local function setRow(key, on)
+    local lbl = rowLabels[key]
+    if lbl then
+        lbl.Text = key .. "  [" .. (on and "ON" or "OFF") .. "]"
+        lbl.TextColor3 = on and COL_ON or COL_OFF
+    end
+end
+
+local function fmtNum(v)
+    if v == math.huge then return "inf" end
+    if v == -math.huge then return "-inf" end
+    if type(v) ~= "number" then return tostring(v) end
+    if v == math.floor(v) then return tostring(v) end
+    return string.format("%g", v)
+end
+
+local function parseNum(s)
+    s = string.gsub(s or "", "%s", "")
+    s = string.lower(s)
+    if s == "inf" or s == "∞" or s == "+inf" then return math.huge end
+    if s == "-inf" or s == "-∞" then return -math.huge end
+    return tonumber(s)
+end
+
+local function makeEditRow(page, order, labelText, getValue, setValue, clampFn)
+    local row = Instance.new("Frame")
+    row.Name = "Edit_" .. order
+    row.Size = UDim2.new(1, -8, 0, 34)
+    row.LayoutOrder = order
+    row.BackgroundColor3 = COL_ROW
+    row.BorderSizePixel = 0
+    row.Parent = page
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = row
+
+    local lbl = Instance.new("TextLabel")
+    lbl.BackgroundTransparency = 1
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.Size = UDim2.new(1, -122, 1, 0)
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextColor3 = COL_TEXT
+    lbl.Text = labelText
+    lbl.Parent = row
+
+    local box = Instance.new("TextBox")
+    box.Name = "ValueBox"
+    box.AnchorPoint = Vector2.new(1, 0.5)
+    box.Position = UDim2.new(1, -8, 0.5, 0)
+    box.Size = UDim2.fromOffset(100, 22)
+    box.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+    box.BorderSizePixel = 0
+    box.Font = Enum.Font.GothamBold
+    box.TextSize = 11
+    box.TextColor3 = COL_ON
+    box.ClearTextOnFocus = false
+    box.Text = fmtNum(getValue())
+    box.Parent = row
+
+    local bc = Instance.new("UICorner")
+    bc.CornerRadius = UDim.new(0, 5)
+    bc.Parent = box
+
+    box.FocusLost:Connect(function()
+        local v = parseNum(box.Text)
+        if v ~= nil then
+            if clampFn then v = clampFn(v) end
+            pcall(setValue, v)
+            markConfigDirty()
+        end
+        box.Text = fmtNum(getValue())
+    end)
+
+    table.insert(editBoxes, { box = box, get = getValue, format = fmtNum })
+end
+
+local function makeVecEditRow(page, order, labelText, getVec, setVec)
+    local row = Instance.new("Frame")
+    row.Name = "EditVec_" .. order
+    row.Size = UDim2.new(1, -8, 0, 34)
+    row.LayoutOrder = order
+    row.BackgroundColor3 = COL_ROW
+    row.BorderSizePixel = 0
+    row.Parent = page
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = row
+
+    local lbl = Instance.new("TextLabel")
+    lbl.BackgroundTransparency = 1
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.Size = UDim2.new(1, -142, 1, 0)
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextColor3 = COL_TEXT
+    lbl.Text = labelText
+    lbl.Parent = row
+
+    local box = Instance.new("TextBox")
+    box.Name = "ValueBox"
+    box.AnchorPoint = Vector2.new(1, 0.5)
+    box.Position = UDim2.new(1, -8, 0.5, 0)
+    box.Size = UDim2.fromOffset(122, 22)
+    box.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+    box.BorderSizePixel = 0
+    box.Font = Enum.Font.GothamBold
+    box.TextSize = 10
+    box.TextColor3 = COL_ON
+    box.ClearTextOnFocus = false
+    box.Parent = row
+
+    local bc = Instance.new("UICorner")
+    bc.CornerRadius = UDim.new(0, 5)
+    bc.Parent = box
+
+    local function fmtVec(v)
+        return string.format("%g, %g, %g", v.X, v.Y, v.Z)
+    end
+
+    box.Text = fmtVec(getVec())
+    box.FocusLost:Connect(function()
+        local x, y, z = string.match(box.Text or "", "^%s*([%-%+%d%.eE]+)%s*,%s*([%-%+%d%.eE]+)%s*,%s*([%-%+%d%.eE]+)%s*$")
+        local nx, ny, nz = tonumber(x), tonumber(y), tonumber(z)
+        if nx and ny and nz then
+            pcall(setVec, Vector3.new(nx, ny, nz))
+            markConfigDirty()
+        end
+        box.Text = fmtVec(getVec())
+    end)
+
+    table.insert(editBoxes, { box = box, get = getVec, format = fmtVec })
+end
+
+local function parseKeyCode(text)
+    local name = string.gsub(text or "", "%s", "")
+    if name == "" then return nil end
+    local lowered = string.lower(name)
+    for _, item in ipairs(Enum.KeyCode:GetEnumItems()) do
+        if string.lower(item.Name) == lowered then
+            return item
+        end
+    end
+    return nil
+end
+
+local function makeKeyRow(page, order, labelText, getKey, setKey)
+    local row = Instance.new("Frame")
+    row.Name = "Key_" .. order
+    row.Size = UDim2.new(1, -8, 0, 34)
+    row.LayoutOrder = order
+    row.BackgroundColor3 = COL_ROW
+    row.BorderSizePixel = 0
+    row.Parent = page
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = row
+
+    local lbl = Instance.new("TextLabel")
+    lbl.BackgroundTransparency = 1
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.Size = UDim2.new(1, -122, 1, 0)
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextColor3 = COL_TEXT
+    lbl.Text = labelText
+    lbl.Parent = row
+
+    local box = Instance.new("TextBox")
+    box.Name = "KeyBox"
+    box.AnchorPoint = Vector2.new(1, 0.5)
+    box.Position = UDim2.new(1, -8, 0.5, 0)
+    box.Size = UDim2.fromOffset(100, 22)
+    box.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+    box.BorderSizePixel = 0
+    box.Font = Enum.Font.GothamBold
+    box.TextSize = 11
+    box.TextColor3 = COL_ON
+    box.ClearTextOnFocus = false
+    box.Text = getKey().Name
+    box.Parent = row
+
+    local bc = Instance.new("UICorner")
+    bc.CornerRadius = UDim.new(0, 5)
+    bc.Parent = box
+
+    box.FocusLost:Connect(function()
+        local kc = parseKeyCode(box.Text)
+        if kc then
+            setKey(kc)
+            box.Text = kc.Name
+            markConfigDirty()
+        else
+            box.Text = getKey().Name
+        end
+    end)
+
+    table.insert(keyBoxes, { box = box, get = getKey })
+end
+
+-- ===== 共通リフレッシュ =====
+local function refreshGui()
+    setRow("Aimbot", CFG.Aimbot)
+    setRow("Aim Body", CFG.AimTurnBody)
+    setRow("Silent Aim", CFG.SilentAim)
+    setRow("Show FOV", CFG.SilentAimShowFOV)
+    setRow("RageBot", CFG.RageBot)
+    setRow("Rage Orbit", CFG.RageOrbit)
+    setRow("Backstab", CFG.RageBackstab)
+    setRow("Remote Rage", CFG.RemoteRage)
+    setRow("Void Hide", CFG.VoidHide)
+    setRow("All Unlock", CFG.AllUnlock)
+    setRow("Rapid Fire", CFG.RapidFire)
+    setRow("Fast Melee", CFG.FastMelee)
+    setRow("ESP", CFG.ESP)
+    setRow("Inf Double Jump", CFG.InfDoubleJump)
+    setRow("Fly", CFG.Fly)
+    setRow("Noclip", CFG.Noclip)
+    setRow("Underground", CFG.Underground)
+    setRow("Hide Orbit", CFG.Hide)
+    setRow("Hide Face Tangent", CFG.HideFaceTangent)
+    markConfigDirty()
+end
+
+local function setInfiniteDoubleJump(on)
+    CFG.InfDoubleJump = on
+    if on then
+        task.spawn(function()
+            pcall(refreshInfiniteDoubleJumps)
+        end)
+    else
+        disconnectDoubleJumpSignals()
+        restoreDoubleJumps()
+    end
+    refreshGui()
+end
+
+local function setAllUnlock(on)
+    CFG.AllUnlock = on
+    refreshGui()
+    task.spawn(function()
+        pcall(cosTick)
+    end)
+end
+
+local function setFly(on)
+    CFG.Fly = on
+    if not on then
+        stopFly()
+    end
+    refreshGui()
+end
+
+local function setNoclip(on)
+    CFG.Noclip = on
+    if not on then
+        restoreNoclip()
+    end
+    refreshGui()
+end
+
+local function setUnderground(on)
+    CFG.Underground = on
+    if not on then
+        stopUnderground()
+    end
+    refreshGui()
+end
+
+local function isRageFeatureOn()
+    return CFG.RageBot == true or CFG.RageOrbit == true or CFG.RageBackstab == true
+        or CFG.RemoteRage == true or CFG.VoidHide == true
+end
+
+local function syncUndergroundWithRage()
+    if CFG.Underground and isRageFeatureOn() then
+        setUnderground(false)
+    end
+end
+
+-- ===== Combat ページ（Aim / Silent Aim / 自動味方判定） =====
+local combatPage = pages["Combat"]
+local co = newCounter()
+
+makeHeader(combatPage, co(), "AIM")
+makeRow(combatPage, co(), "Aimbot", function()
+    CFG.Aimbot = not CFG.Aimbot
+    refreshGui()
+end)
+makeRow(combatPage, co(), "Aim Body", function()
+    CFG.AimTurnBody = not CFG.AimTurnBody
+    refreshGui()
+end)
+makeEditRow(combatPage, co(), "Smooth (0.01-1)",
+    function() return CFG.Smooth end,
+    function(v) CFG.Smooth = v end,
+    function(v) return math.clamp(v, 0.01, 1) end)
+makeEditRow(combatPage, co(), "Aim FOV (px)",
+    function() return CFG.FOV end,
+    function(v) CFG.FOV = v end,
+    function(v) return math.max(v, 0) end)
+makeEditRow(combatPage, co(), "Aim Distance",
+    function() return CFG.MaxDistance end,
+    function(v) CFG.MaxDistance = v end,
+    function(v) return math.max(v, 1) end)
+
+makeHeader(combatPage, co(), "SILENT AIM（敵のみ）")
+
+makeRow(combatPage, co(), "Silent Aim", function()
+    CFG.SilentAim = not CFG.SilentAim
+    if CFG.SilentAim then
+        task.spawn(function() pcall(silentTick) end)
+    end
+    refreshGui()
+end)
+makeEditRow(combatPage, co(), "Silent FOV (10-900)",
+    function() return CFG.SilentAimFOV end,
+    function(v) CFG.SilentAimFOV = v end,
+    function(v) return math.clamp(v, 10, 900) end)
+makeRow(combatPage, co(), "Show FOV", function()
+    CFG.SilentAimShowFOV = not CFG.SilentAimShowFOV
+    refreshGui()
+end)
+
+local SILENT_HIT_PART_OPTIONS = { "Head", "HumanoidRootPart", "UpperTorso", "Torso" }
+
+local function refreshSilentHitPartRow()
+    local lbl = rowLabels["Hit Part"]
+    if not lbl then return end
+    lbl.Text = "Hit Part: " .. (CFG.SilentAimHitPart or "Head")
+    lbl.TextColor3 = COL_TEXT
+end
+
+makeRow(combatPage, co(), "Hit Part", function()
+    local cur = CFG.SilentAimHitPart or "Head"
+    local idx = 1
+    for i, name in ipairs(SILENT_HIT_PART_OPTIONS) do
+        if name == cur then
+            idx = i
+            break
+        end
+    end
+    CFG.SilentAimHitPart = SILENT_HIT_PART_OPTIONS[(idx % #SILENT_HIT_PART_OPTIONS) + 1]
+    refreshSilentHitPartRow()
+    markConfigDirty()
+end)
+
+refreshSilentHitPartRow()
+
+makeHeader(combatPage, co(), "AUTO TEAM（EnvironmentID / TeamID で自動判定）")
+
+local teamSummary = Instance.new("TextLabel")
+teamSummary.BackgroundTransparency = 1
+teamSummary.LayoutOrder = co()
+teamSummary.Size = UDim2.new(1, -8, 0, 40)
+teamSummary.Font = Enum.Font.Gotham
+teamSummary.TextSize = 10
+teamSummary.TextXAlignment = Enum.TextXAlignment.Left
+teamSummary.TextYAlignment = Enum.TextYAlignment.Top
+teamSummary.TextWrapped = true
+teamSummary.TextColor3 = COL_OFF
+teamSummary.Text = "ラウンド外"
+teamSummary.Parent = combatPage
+
+-- ===== Rage ページ（レイジ＋Remote Rage） =====
+local ragePage = pages["Rage"]
+local ro = newCounter()
+
+makeHeader(ragePage, ro(), "RAGE")
+makeRow(ragePage, ro(), "RageBot", function()
+    CFG.RageBot = not CFG.RageBot
+    syncUndergroundWithRage()
+    refreshGui()
+end)
+makeRow(ragePage, ro(), "Rage Orbit", function()
+    CFG.RageOrbit = not CFG.RageOrbit
+    if CFG.RageOrbit then resetRageOrbit() end
+    syncUndergroundWithRage()
+    refreshGui()
+end)
+makeRow(ragePage, ro(), "Backstab", function()
+    CFG.RageBackstab = not CFG.RageBackstab
+    if CFG.RageBackstab then resetRageOrbit() end
+    syncUndergroundWithRage()
+    refreshGui()
+end)
+makeEditRow(ragePage, ro(), "Rage FOV (px)",
+    function() return CFG.RageFOV end,
+    function(v) CFG.RageFOV = v end,
+    function(v) return math.max(v, 0) end)
+makeEditRow(ragePage, ro(), "Rage Distance",
+    function() return CFG.RageMaxDistance end,
+    function(v) CFG.RageMaxDistance = v end,
+    function(v) return math.max(v, 1) end)
+makeEditRow(ragePage, ro(), "Orbit Radius",
+    function() return CFG.RageOrbitRadius end,
+    function(v) CFG.RageOrbitRadius = v end,
+    function(v) return math.max(v, 0.5) end)
+makeEditRow(ragePage, ro(), "Orbit Speed (deg/s)",
+    function() return CFG.RageOrbitSpeed end,
+    function(v) CFG.RageOrbitSpeed = v end)
+makeEditRow(ragePage, ro(), "Orbit Y Offset",
+    function() return CFG.RageOrbitYOffset end,
+    function(v) CFG.RageOrbitYOffset = v end)
+makeEditRow(ragePage, ro(), "Backstab Dist",
+    function() return CFG.RageBackstabDist end,
+    function(v) CFG.RageBackstabDist = v end,
+    function(v) return math.max(v, 0.5) end)
+makeEditRow(ragePage, ro(), "Backstab Y Offset",
+    function() return CFG.RageBackstabYOffset end,
+    function(v) CFG.RageBackstabYOffset = v end)
+
+makeHeader(ragePage, ro(), "REMOTE RAGE")
+makeRow(ragePage, ro(), "Remote Rage", function()
+    CFG.RemoteRage = not CFG.RemoteRage
+    if CFG.RemoteRage then
+        task.spawn(function()
+            if initRemoteRage() then remoteEquip() end
+        end)
+    end
+    syncUndergroundWithRage()
+    refreshGui()
+end)
+
+local SLOT_OPTIONS = { "Primary", "Secondary", "Melee" }
+
+local function refreshWeaponSlotRow()
+    local lbl = rowLabels["Weapon 1"]
+    if not lbl then return end
+    local cur = (CFG.RemoteRageSlots and CFG.RemoteRageSlots[1]) or "Melee"
+    lbl.Text = "Weapon 1: " .. cur
+    lbl.TextColor3 = COL_TEXT
+end
+
+makeRow(ragePage, ro(), "Weapon 1", function()
+    local cur = (CFG.RemoteRageSlots and CFG.RemoteRageSlots[1]) or "Melee"
+    local idx = 1
+    for i, name in ipairs(SLOT_OPTIONS) do
+        if name == cur then
+            idx = i
+            break
+        end
+    end
+    local nextName = SLOT_OPTIONS[(idx % #SLOT_OPTIONS) + 1]
+    CFG.RemoteRageSlots[1] = nextName
+    refreshWeaponSlotRow()
+    markConfigDirty()
+    if CFG.RemoteRage and Remote.ready then
+        task.spawn(remoteEquip)
+    end
+end)
+
+refreshWeaponSlotRow()
+
+local REMOTE_PLACE_OPTIONS = { "Overlap", "Below", "Behind", "Above" }
+local REMOTE_PLACE_LABELS = {
+    Overlap = "重なる",
+    Below   = "真下",
+    Behind  = "後ろ",
+    Above   = "真上",
+}
+
+local function refreshRemotePlaceRow()
+    local lbl = rowLabels["Place"]
+    if not lbl then return end
+    local cur = CFG.RemoteRagePlace or "Overlap"
+    local jp = REMOTE_PLACE_LABELS[cur] or cur
+    lbl.Text = "Place: " .. jp .. " (" .. cur .. ")"
+    lbl.TextColor3 = COL_TEXT
+end
+
+makeRow(ragePage, ro(), "Place", function()
+    local cur = CFG.RemoteRagePlace or "Overlap"
+    local idx = 1
+    for i, name in ipairs(REMOTE_PLACE_OPTIONS) do
+        if name == cur then
+            idx = i
+            break
+        end
+    end
+    local nextName = REMOTE_PLACE_OPTIONS[(idx % #REMOTE_PLACE_OPTIONS) + 1]
+    CFG.RemoteRagePlace = nextName
+    refreshRemotePlaceRow()
+    markConfigDirty()
+    Remote.moveMode = nil
+    Remote.moveCF = nil
+end)
+
+refreshRemotePlaceRow()
+
+makeRow(ragePage, ro(), "Void Hide", function()
+    CFG.VoidHide = not CFG.VoidHide
+    syncUndergroundWithRage()
+    refreshGui()
+end)
+
+makeEditRow(ragePage, ro(), "Remote Fire Rate",
+    function() return CFG.RemoteRageFireRate end,
+    function(v) CFG.RemoteRageFireRate = v end,
+    function(v) return math.max(v, 0.0001) end)
+makeEditRow(ragePage, ro(), "Remote Move Interval",
+    function() return CFG.RemoteRageMoveInterval end,
+    function(v) CFG.RemoteRageMoveInterval = v end,
+    function(v) return math.max(v, 0.001) end)
+makeEditRow(ragePage, ro(), "Void Range",
+    function() return CFG.RemoteRageVoidRange end,
+    function(v) CFG.RemoteRageVoidRange = v end,
+    function(v) return math.max(1, math.floor(v)) end)
+makeEditRow(ragePage, ro(), "Below Offset (studs)",
+    function() return CFG.RemoteRageBelowOffset end,
+    function(v) CFG.RemoteRageBelowOffset = v end,
+    function(v) return math.max(v, 0) end)
+makeEditRow(ragePage, ro(), "Above Offset (studs)",
+    function() return CFG.RemoteRageAboveOffset end,
+    function(v) CFG.RemoteRageAboveOffset = v end,
+    function(v) return math.max(v, 0) end)
+makeEditRow(ragePage, ro(), "Behind Offset (studs)",
+    function() return CFG.RemoteRageBehindOffset end,
+    function(v) CFG.RemoteRageBehindOffset = v end,
+    function(v) return math.max(v, 0.5) end)
+
+-- ===== Misc ページ（All Unlock / Rapid Fire / Fast Melee / Config） =====
+local miscPage = pages["Misc"]
+local mo = newCounter()
+
+makeHeader(miscPage, mo(), "ALL UNLOCK")
+makeRow(miscPage, mo(), "All Unlock", function()
+    setAllUnlock(not CFG.AllUnlock)
+end)
+
+makeHeader(miscPage, mo(), "FIRE")
+makeRow(miscPage, mo(), "Rapid Fire", function()
+    CFG.RapidFire = not CFG.RapidFire
+    task.spawn(applyItemPatch)
+    refreshGui()
+end)
+makeRow(miscPage, mo(), "Fast Melee", function()
+    CFG.FastMelee = not CFG.FastMelee
+    task.spawn(applyItemPatch)
+    refreshGui()
+end)
+makeEditRow(miscPage, mo(), "Rapid Fire Delay",
+    function() return CFG.RapidFireDelay end,
+    function(v) CFG.RapidFireDelay = v end,
+    function(v) return math.max(v, 0.001) end)
+makeEditRow(miscPage, mo(), "Fast Melee Delay",
+    function() return CFG.FastMeleeDelay end,
+    function(v) CFG.FastMeleeDelay = v end,
+    function(v) return math.max(v, 0.001) end)
+
+makeHeader(miscPage, mo(), "CONFIG（変更時は自動保存）")
+makeRow(miscPage, mo(), "Save Config", function()
+    saveConfig(false)
+end)
+do
+    local lbl = rowLabels["Save Config"]
+    if lbl then
+        lbl.Text = "Save Config  [保存]"
+        lbl.TextColor3 = COL_TEXT
+    end
+end
+makeRow(miscPage, mo(), "Load Config", function()
+    loadConfig(false)
+end)
+do
+    local lbl = rowLabels["Load Config"]
+    if lbl then
+        lbl.Text = "Load Config  [読込]"
+        lbl.TextColor3 = COL_TEXT
+    end
+end
+
+local configPathLabel = Instance.new("TextLabel")
+configPathLabel.BackgroundTransparency = 1
+configPathLabel.LayoutOrder = mo()
+configPathLabel.Size = UDim2.new(1, -8, 0, 26)
+configPathLabel.Font = Enum.Font.Gotham
+configPathLabel.TextSize = 10
+configPathLabel.TextXAlignment = Enum.TextXAlignment.Left
+configPathLabel.TextYAlignment = Enum.TextYAlignment.Top
+configPathLabel.TextWrapped = true
+configPathLabel.TextColor3 = COL_OFF
+configPathLabel.Text = "保存先: " .. CONFIG_FILE
+configPathLabel.Parent = miscPage
+
+local configStatusLabel = Instance.new("TextLabel")
+configStatusLabel.BackgroundTransparency = 1
+configStatusLabel.LayoutOrder = mo()
+configStatusLabel.Size = UDim2.new(1, -8, 0, 26)
+configStatusLabel.Font = Enum.Font.Gotham
+configStatusLabel.TextSize = 10
+configStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+configStatusLabel.TextYAlignment = Enum.TextYAlignment.Top
+configStatusLabel.TextWrapped = true
+configStatusLabel.TextColor3 = COL_ON
+configStatusLabel.Text = "状態: 未保存"
+configStatusLabel.Parent = miscPage
+
+-- ===== ESP ページ =====
+local espPage = pages["ESP"]
+local eo = newCounter()
+
+local function fillComp(c)
+    return math.floor(c * 255 + 0.5)
+end
+
+makeHeader(espPage, eo(), "ESP")
+makeRow(espPage, eo(), "ESP", function()
+    CFG.ESP = not CFG.ESP
+    refreshGui()
+end)
+makeEditRow(espPage, eo(), "Fill Transparency",
+    function() return CFG.FillTransparency end,
+    function(v) CFG.FillTransparency = v end,
+    function(v) return math.clamp(v, 0, 1) end)
+makeEditRow(espPage, eo(), "Fill R (0-255)",
+    function() return fillComp(CFG.Fill.R) end,
+    function(v)
+        CFG.Fill = Color3.fromRGB(math.floor(v + 0.5), fillComp(CFG.Fill.G), fillComp(CFG.Fill.B))
+    end,
+    function(v) return math.clamp(v, 0, 255) end)
+makeEditRow(espPage, eo(), "Fill G (0-255)",
+    function() return fillComp(CFG.Fill.G) end,
+    function(v)
+        CFG.Fill = Color3.fromRGB(fillComp(CFG.Fill.R), math.floor(v + 0.5), fillComp(CFG.Fill.B))
+    end,
+    function(v) return math.clamp(v, 0, 255) end)
+makeEditRow(espPage, eo(), "Fill B (0-255)",
+    function() return fillComp(CFG.Fill.B) end,
+    function(v)
+        CFG.Fill = Color3.fromRGB(fillComp(CFG.Fill.R), fillComp(CFG.Fill.G), math.floor(v + 0.5))
+    end,
+    function(v) return math.clamp(v, 0, 255) end)
+
+-- ===== Character ページ =====
+local chrPage = pages["Character"]
+local cho = newCounter()
+
+makeHeader(chrPage, cho(), "JUMP")
+makeRow(chrPage, cho(), "Inf Double Jump", function()
+    setInfiniteDoubleJump(not CFG.InfDoubleJump)
+end)
+makeEditRow(chrPage, cho(), "Max Double Jumps",
+    function() return CFG.MaxDoubleJumps end,
+    function(v) CFG.MaxDoubleJumps = math.floor(v) end,
+    function(v) return math.max(1, math.floor(v)) end)
+
+makeHeader(chrPage, cho(), "FLY（WASD + Space/LeftCtrl）")
+makeRow(chrPage, cho(), "Fly", function()
+    setFly(not CFG.Fly)
+end)
+makeEditRow(chrPage, cho(), "Fly Speed (studs/s)",
+    function() return CFG.FlySpeed end,
+    function(v) CFG.FlySpeed = v end,
+    function(v) return math.max(v, 1) end)
+
+makeHeader(chrPage, cho(), "NOCLIP")
+makeRow(chrPage, cho(), "Noclip", function()
+    setNoclip(not CFG.Noclip)
+end)
+
+makeHeader(chrPage, cho(), "UNDERGROUND（真下へ移動）")
+makeRow(chrPage, cho(), "Underground", function()
+    setUnderground(not CFG.Underground)
+end)
+makeEditRow(chrPage, cho(), "Underground Depth",
+    function() return CFG.UndergroundDepth end,
+    function(v) CFG.UndergroundDepth = v end,
+    function(v) return math.max(v, 0) end)
+
+makeHeader(chrPage, cho(), "HIDE ORBIT")
+makeRow(chrPage, cho(), "Hide Orbit", function()
+    CFG.Hide = not CFG.Hide
+    if CFG.Hide then resetOrbit() end
+    refreshGui()
+end)
+makeRow(chrPage, cho(), "Hide Face Tangent", function()
+    CFG.HideFaceTangent = not CFG.HideFaceTangent
+    refreshGui()
+end)
+makeEditRow(chrPage, cho(), "Hide Radius",
+    function() return CFG.HideRadius end,
+    function(v) CFG.HideRadius = v end,
+    function(v) return math.max(v, 1) end)
+makeEditRow(chrPage, cho(), "Hide Speed (deg/s)",
+    function() return CFG.HideSpeed end,
+    function(v) CFG.HideSpeed = v end)
+makeVecEditRow(chrPage, cho(), "Hide Center (X,Y,Z)",
+    function() return CFG.HideCenter end,
+    function(v) CFG.HideCenter = v end)
+
+-- ===== Keybind ページ =====
+local kbPage = pages["Keybind"]
+local ko = newCounter()
+
+makeHeader(kbPage, ko(), "KEYBIND（欄をタップしてキー名を入力）")
+makeKeyRow(kbPage, ko(), "Aim (hold)",
+    function() return CFG.AimKey end,
+    function(k) CFG.AimKey = k end)
+makeKeyRow(kbPage, ko(), "Aim toggle",
+    function() return CFG.ToggleAimKey end,
+    function(k) CFG.ToggleAimKey = k end)
+makeKeyRow(kbPage, ko(), "Silent Aim",
+    function() return CFG.ToggleSilentAimKey end,
+    function(k) CFG.ToggleSilentAimKey = k end)
+makeKeyRow(kbPage, ko(), "ESP",
+    function() return CFG.ToggleEspKey end,
+    function(k) CFG.ToggleEspKey = k end)
+makeKeyRow(kbPage, ko(), "RageBot",
+    function() return CFG.ToggleRageKey end,
+    function(k) CFG.ToggleRageKey = k end)
+makeKeyRow(kbPage, ko(), "Backstab",
+    function() return CFG.ToggleBackstabKey end,
+    function(k) CFG.ToggleBackstabKey = k end)
+makeKeyRow(kbPage, ko(), "Rapid Fire",
+    function() return CFG.ToggleRapidKey end,
+    function(k) CFG.ToggleRapidKey = k end)
+makeKeyRow(kbPage, ko(), "Fast Melee",
+    function() return CFG.ToggleMeleeKey end,
+    function(k) CFG.ToggleMeleeKey = k end)
+makeKeyRow(kbPage, ko(), "Remote Rage",
+    function() return CFG.ToggleRemoteKey end,
+    function(k) CFG.ToggleRemoteKey = k end)
+makeKeyRow(kbPage, ko(), "Void Hide",
+    function() return CFG.ToggleVoidHideKey end,
+    function(k) CFG.ToggleVoidHideKey = k end)
+makeKeyRow(kbPage, ko(), "Inf Double Jump",
+    function() return CFG.ToggleDoubleJumpKey end,
+    function(k) CFG.ToggleDoubleJumpKey = k end)
+makeKeyRow(kbPage, ko(), "All Unlock",
+    function() return CFG.ToggleAllUnlockKey end,
+    function(k) CFG.ToggleAllUnlockKey = k end)
+makeKeyRow(kbPage, ko(), "Fly",
+    function() return CFG.ToggleFlyKey end,
+    function(k) CFG.ToggleFlyKey = k end)
+makeKeyRow(kbPage, ko(), "Noclip",
+    function() return CFG.ToggleNoclipKey end,
+    function(k) CFG.ToggleNoclipKey = k end)
+makeKeyRow(kbPage, ko(), "Underground",
+    function() return CFG.ToggleUndergroundKey end,
+    function(k) CFG.ToggleUndergroundKey = k end)
+makeKeyRow(kbPage, ko(), "Hide Orbit",
+    function() return CFG.ToggleHideKey end,
+    function(k) CFG.ToggleHideKey = k end)
+makeHeader(kbPage, ko(), "※ UIパネル表示は F4 固定（例: F2 / E / RightShift）")
+
+-- ===== 自動味方判定リスト（UI 表示のみ：タップ不要） =====
+local teamRows = {}
+
+local function updateTeamSummary()
+    if not if_player_is_on_round_or_another(LP) then
+        teamSummary.Text = "ラウンド外（EnvironmentID なし）"
+        teamSummary.TextColor3 = COL_OFF
+        return
+    end
+    local allies, enemies = getAutoTeamLists()
+    local allyList, enemyList = {}, {}
+    for _, p in ipairs(allies) do table.insert(allyList, p.Name) end
+    for _, p in ipairs(enemies) do table.insert(enemyList, p.Name) end
+    table.sort(allyList)
+    table.sort(enemyList)
+    local allyText = #allyList > 0 and table.concat(allyList, ", ") or "なし"
+    local enemyText = #enemyList > 0 and table.concat(enemyList, ", ") or "なし"
+    teamSummary.Text = "味方(" .. #allyList .. "): " .. allyText .. "\n敵(" .. #enemyList .. "): " .. enemyText
+    teamSummary.TextColor3 = COL_TEXT
+end
+
+local function playerTeamState(plr)
+    if not plr then return "out" end
+    if isEnemy(plr) then return "enemy" end
+    if isAlly(plr) then return "ally" end
+    return "out"
+end
+
+local function refreshTeamRow(uid)
+    local row = teamRows[uid]
+    if not row then return end
+    local plr = Players:GetPlayerByUserId(uid)
+    if not plr then return end
+    local state = playerTeamState(plr)
+    if state == "enemy" then
+        row.lbl.Text = row.name .. "  [敵]"
+        row.lbl.TextColor3 = COL_ENEMY
+    elseif state == "ally" then
+        row.lbl.Text = row.name .. "  [味方]"
+        row.lbl.TextColor3 = COL_ON
+    else
+        row.lbl.Text = row.name .. "  [対象外]"
+        row.lbl.TextColor3 = COL_OFF
+    end
+end
+
+local function refreshTeamList()
+    local list = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP then
+            table.insert(list, plr)
+        end
+    end
+    table.sort(list, function(a, b)
+        return string.lower(a.Name) < string.lower(b.Name)
+    end)
+
+    local keep = {}
+    for i, plr in ipairs(list) do
+        keep[plr.UserId] = true
+        local row = teamRows[plr.UserId]
+        if not row then
+            local f = Instance.new("Frame")
+            f.Name = "Team_" .. plr.UserId
+            f.Size = UDim2.new(1, -8, 0, 28)
+            f.BackgroundColor3 = COL_ROW
+            f.BorderSizePixel = 0
+            f.Parent = combatPage
+
+            local c = Instance.new("UICorner")
+            c.CornerRadius = UDim.new(0, 6)
+            c.Parent = f
+
+            local lbl = Instance.new("TextLabel")
+            lbl.BackgroundTransparency = 1
+            lbl.Position = UDim2.new(0, 10, 0, 0)
+            lbl.Size = UDim2.new(1, -20, 1, 0)
+            lbl.Font = Enum.Font.GothamBold
+            lbl.TextSize = 13
+            lbl.TextXAlignment = Enum.TextXAlignment.Left
+            lbl.TextColor3 = COL_OFF
+            lbl.Active = false
+            lbl.Parent = f
+
+            row = { btn = f, lbl = lbl, name = plr.Name }
+            teamRows[plr.UserId] = row
+        end
+        row.name = plr.Name
+        row.btn.LayoutOrder = 1000 + i
+        refreshTeamRow(plr.UserId)
+    end
+
+    for uid, row in pairs(teamRows) do
+        if not keep[uid] then
+            row.btn:Destroy()
+            teamRows[uid] = nil
+        end
+    end
+
+    updateTeamSummary()
+end
+
+refreshTeamList()
+
+Players.PlayerAdded:Connect(function()
+    task.defer(refreshTeamList)
+end)
+Players.PlayerRemoving:Connect(function(plr)
+    task.defer(refreshTeamList)
+end)
+
+-- ===== Config 保存 / 読み込み（Cryptic Hub/Rivals Config.json） =====
+local function numForSave(v)
+    if v == math.huge then return "inf" end
+    if v == -math.huge then return "-inf" end
+    return v
+end
+
+local function numFromSave(v, fallback)
+    if v == "inf" then return math.huge end
+    if v == "-inf" then return -math.huge end
+    if type(v) == "number" then return v end
+    return fallback
+end
+
+local function decodeKey(text)
+    local name = string.gsub(text or "", "%s", "")
+    if name == "" then return nil end
+    return parseKeyCode(name)
+end
+
+local function collectConfig()
+    return {
+        Version = 7,
+        Aimbot = CFG.Aimbot,
+        AimTurnBody = CFG.AimTurnBody,
+        Smooth = CFG.Smooth,
+        FOV = numForSave(CFG.FOV),
+        MaxDistance = numForSave(CFG.MaxDistance),
+        SilentAim = CFG.SilentAim,
+        SilentAimFOV = CFG.SilentAimFOV,
+        SilentAimHitPart = CFG.SilentAimHitPart,
+        SilentAimShowFOV = CFG.SilentAimShowFOV,
+        RageBot = CFG.RageBot,
+        RageFOV = numForSave(CFG.RageFOV),
+        RageMaxDistance = numForSave(CFG.RageMaxDistance),
+        RageOrbit = CFG.RageOrbit,
+        RageOrbitRadius = CFG.RageOrbitRadius,
+        RageOrbitSpeed = CFG.RageOrbitSpeed,
+        RageOrbitYOffset = CFG.RageOrbitYOffset,
+        RageBackstab = CFG.RageBackstab,
+        RageBackstabDist = CFG.RageBackstabDist,
+        RageBackstabYOffset = CFG.RageBackstabYOffset,
+        Hide = CFG.Hide,
+        HideFaceTangent = CFG.HideFaceTangent,
+        HideRadius = CFG.HideRadius,
+        HideSpeed = CFG.HideSpeed,
+        HideCenter = { X = CFG.HideCenter.X, Y = CFG.HideCenter.Y, Z = CFG.HideCenter.Z },
+        Fly = CFG.Fly,
+        FlySpeed = CFG.FlySpeed,
+        Noclip = CFG.Noclip,
+        Underground = CFG.Underground,
+        UndergroundDepth = CFG.UndergroundDepth,
+        RapidFire = CFG.RapidFire,
+        RapidFireDelay = CFG.RapidFireDelay,
+        FastMelee = CFG.FastMelee,
+        FastMeleeDelay = CFG.FastMeleeDelay,
+        RemoteRage = CFG.RemoteRage,
+        RemoteRageFireRate = CFG.RemoteRageFireRate,
+        RemoteRageMoveInterval = CFG.RemoteRageMoveInterval,
+        RemoteRageVoidRange = CFG.RemoteRageVoidRange,
+        RemoteRagePlace = CFG.RemoteRagePlace,
+        RemoteRageBelowOffset = CFG.RemoteRageBelowOffset,
+        RemoteRageAboveOffset = CFG.RemoteRageAboveOffset,
+        RemoteRageBehindOffset = CFG.RemoteRageBehindOffset,
+        RemoteRageSlots = { CFG.RemoteRageSlots[1] },
+        VoidHide = CFG.VoidHide,
+        InfDoubleJump = CFG.InfDoubleJump,
+        MaxDoubleJumps = CFG.MaxDoubleJumps,
+        AllUnlock = CFG.AllUnlock,
+        ESP = CFG.ESP,
+        FillTransparency = CFG.FillTransparency,
+        Fill = {
+            R = math.floor(CFG.Fill.R * 255 + 0.5),
+            G = math.floor(CFG.Fill.G * 255 + 0.5),
+            B = math.floor(CFG.Fill.B * 255 + 0.5),
+        },
+        Keybinds = {
+            AimKey = CFG.AimKey.Name,
+            ToggleAimKey = CFG.ToggleAimKey.Name,
+            ToggleSilentAimKey = CFG.ToggleSilentAimKey.Name,
+            ToggleEspKey = CFG.ToggleEspKey.Name,
+            ToggleRageKey = CFG.ToggleRageKey.Name,
+            ToggleBackstabKey = CFG.ToggleBackstabKey.Name,
+            ToggleRapidKey = CFG.ToggleRapidKey.Name,
+            ToggleMeleeKey = CFG.ToggleMeleeKey.Name,
+            ToggleRemoteKey = CFG.ToggleRemoteKey.Name,
+            ToggleVoidHideKey = CFG.ToggleVoidHideKey.Name,
+            ToggleDoubleJumpKey = CFG.ToggleDoubleJumpKey.Name,
+            ToggleAllUnlockKey = CFG.ToggleAllUnlockKey.Name,
+            ToggleFlyKey = CFG.ToggleFlyKey.Name,
+            ToggleNoclipKey = CFG.ToggleNoclipKey.Name,
+            ToggleUndergroundKey = CFG.ToggleUndergroundKey.Name,
+            ToggleHideKey = CFG.ToggleHideKey.Name,
+        },
+    }
+end
+
+local function setConfigStatus(text, ok)
+    if not configStatusLabel then return end
+    pcall(function()
+        configStatusLabel.Text = text
+        configStatusLabel.TextColor3 = ok and COL_ON or COL_ENEMY
+    end)
+end
+
+saveConfig = function(silent)
+    local ok, err = pcall(function()
+        if type(writefile) ~= "function" then error("writefile not supported") end
+        if type(makefolder) == "function" and type(isfolder) == "function"
+            and not isfolder(CONFIG_FOLDER) then
+            makefolder(CONFIG_FOLDER)
+        end
+        local http = game:GetService("HttpService")
+        writefile(CONFIG_FILE, http:JSONEncode(collectConfig()))
+    end)
+    if ok then
+        setConfigStatus("状態: 保存済み " .. tostring(os.date("%H:%M:%S")), true)
+    else
+        setConfigStatus("状態: 保存失敗 " .. tostring(err), false)
+    end
+    if not silent then
+        if ok then
+            print("RIVALS config saved: " .. CONFIG_FILE)
+        else
+            print("RIVALS config save failed: " .. tostring(err))
+        end
+    end
+    return ok
+end
+
+local function applyConfig(data)
+    if type(data) ~= "table" then return false end
+
+    local function readBool(key, current)
+        if type(data[key]) == "boolean" then return data[key] end
+        return current
+    end
+    local function readNum(key, current)
+        return numFromSave(data[key], current)
+    end
+
+    CFG.Aimbot = readBool("Aimbot", CFG.Aimbot)
+    CFG.AimTurnBody = readBool("AimTurnBody", CFG.AimTurnBody)
+    CFG.Smooth = readNum("Smooth", CFG.Smooth)
+    CFG.FOV = readNum("FOV", CFG.FOV)
+    CFG.MaxDistance = readNum("MaxDistance", CFG.MaxDistance)
+
+    CFG.SilentAim = readBool("SilentAim", CFG.SilentAim)
+    CFG.SilentAimFOV = math.clamp(readNum("SilentAimFOV", CFG.SilentAimFOV), 10, 900)
+    if type(data.SilentAimHitPart) == "string" then
+        for _, name in ipairs(SILENT_HIT_PART_OPTIONS) do
+            if name == data.SilentAimHitPart then
+                CFG.SilentAimHitPart = name
+                break
+            end
+        end
+    end
+    CFG.SilentAimShowFOV = readBool("SilentAimShowFOV", CFG.SilentAimShowFOV)
+
+    CFG.RageBot = readBool("RageBot", CFG.RageBot)
+    CFG.RageFOV = readNum("RageFOV", CFG.RageFOV)
+    CFG.RageMaxDistance = readNum("RageMaxDistance", CFG.RageMaxDistance)
+    CFG.RageOrbit = readBool("RageOrbit", CFG.RageOrbit)
+    CFG.RageOrbitRadius = readNum("RageOrbitRadius", CFG.RageOrbitRadius)
+    CFG.RageOrbitSpeed = readNum("RageOrbitSpeed", CFG.RageOrbitSpeed)
+    CFG.RageOrbitYOffset = readNum("RageOrbitYOffset", CFG.RageOrbitYOffset)
+    CFG.RageBackstab = readBool("RageBackstab", CFG.RageBackstab)
+    CFG.RageBackstabDist = readNum("RageBackstabDist", CFG.RageBackstabDist)
+    CFG.RageBackstabYOffset = readNum("RageBackstabYOffset", CFG.RageBackstabYOffset)
+
+    CFG.Hide = readBool("Hide", CFG.Hide)
+    CFG.HideFaceTangent = readBool("HideFaceTangent", CFG.HideFaceTangent)
+    CFG.HideRadius = readNum("HideRadius", CFG.HideRadius)
+    CFG.HideSpeed = readNum("HideSpeed", CFG.HideSpeed)
+    if type(data.HideCenter) == "table" then
+        local hc = data.HideCenter
+        local x = tonumber(hc.X)
+        local y = tonumber(hc.Y)
+        local z = tonumber(hc.Z)
+        if x and y and z then
+            CFG.HideCenter = Vector3.new(x, y, z)
+        end
+    end
+
+    CFG.Fly = readBool("Fly", CFG.Fly)
+    CFG.FlySpeed = readNum("FlySpeed", CFG.FlySpeed)
+    CFG.Noclip = readBool("Noclip", CFG.Noclip)
+    CFG.Underground = readBool("Underground", CFG.Underground)
+    CFG.UndergroundDepth = readNum("UndergroundDepth", CFG.UndergroundDepth)
+
+    CFG.RapidFire = readBool("RapidFire", CFG.RapidFire)
+    CFG.RapidFireDelay = readNum("RapidFireDelay", CFG.RapidFireDelay)
+    CFG.FastMelee = readBool("FastMelee", CFG.FastMelee)
+    CFG.FastMeleeDelay = readNum("FastMeleeDelay", CFG.FastMeleeDelay)
+
+    CFG.RemoteRage = readBool("RemoteRage", CFG.RemoteRage)
+    CFG.RemoteRageFireRate = readNum("RemoteRageFireRate", CFG.RemoteRageFireRate)
+    CFG.RemoteRageMoveInterval = readNum("RemoteRageMoveInterval", CFG.RemoteRageMoveInterval)
+    CFG.RemoteRageVoidRange = math.floor(readNum("RemoteRageVoidRange", CFG.RemoteRageVoidRange))
+    if type(data.RemoteRagePlace) == "string" then
+        for _, name in ipairs(REMOTE_PLACE_OPTIONS) do
+            if name == data.RemoteRagePlace then
+                CFG.RemoteRagePlace = name
+                break
+            end
+        end
+    end
+    CFG.RemoteRageBelowOffset = readNum("RemoteRageBelowOffset", CFG.RemoteRageBelowOffset)
+    CFG.RemoteRageAboveOffset = readNum("RemoteRageAboveOffset", CFG.RemoteRageAboveOffset)
+    CFG.RemoteRageBehindOffset = readNum("RemoteRageBehindOffset", CFG.RemoteRageBehindOffset)
+    CFG.VoidHide = readBool("VoidHide", CFG.VoidHide)
+    if type(data.RemoteRageSlots) == "table" and data.RemoteRageSlots[1] ~= nil then
+        local slot = data.RemoteRageSlots[1]
+        if slot == "Primary" or slot == "Secondary" or slot == "Melee" then
+            CFG.RemoteRageSlots[1] = slot
+        end
+    end
+
+    CFG.InfDoubleJump = readBool("InfDoubleJump", CFG.InfDoubleJump)
+    CFG.MaxDoubleJumps = math.floor(readNum("MaxDoubleJumps", CFG.MaxDoubleJumps))
+
+    CFG.AllUnlock = readBool("AllUnlock", CFG.AllUnlock)
+
+    CFG.ESP = readBool("ESP", CFG.ESP)
+    CFG.FillTransparency = readNum("FillTransparency", CFG.FillTransparency)
+    if type(data.Fill) == "table" then
+        local r = tonumber(data.Fill.R)
+        local g = tonumber(data.Fill.G)
+        local b = tonumber(data.Fill.B)
+        if r and g and b then
+            CFG.Fill = Color3.fromRGB(
+                math.clamp(math.floor(r + 0.5), 0, 255),
+                math.clamp(math.floor(g + 0.5), 0, 255),
+                math.clamp(math.floor(b + 0.5), 0, 255))
+        end
+    end
+
+    if type(data.Keybinds) == "table" then
+        local kb = data.Keybinds
+        local function applyKey(field, current)
+            local kc = decodeKey(kb[field])
+            if kc then return kc end
+            return current
+        end
+        CFG.AimKey = applyKey("AimKey", CFG.AimKey)
+        CFG.ToggleAimKey = applyKey("ToggleAimKey", CFG.ToggleAimKey)
+        CFG.ToggleSilentAimKey = applyKey("ToggleSilentAimKey", CFG.ToggleSilentAimKey)
+        CFG.ToggleEspKey = applyKey("ToggleEspKey", CFG.ToggleEspKey)
+        CFG.ToggleRageKey = applyKey("ToggleRageKey", CFG.ToggleRageKey)
+        CFG.ToggleBackstabKey = applyKey("ToggleBackstabKey", CFG.ToggleBackstabKey)
+        CFG.ToggleRapidKey = applyKey("ToggleRapidKey", CFG.ToggleRapidKey)
+        CFG.ToggleMeleeKey = applyKey("ToggleMeleeKey", CFG.ToggleMeleeKey)
+        CFG.ToggleRemoteKey = applyKey("ToggleRemoteKey", CFG.ToggleRemoteKey)
+        CFG.ToggleVoidHideKey = applyKey("ToggleVoidHideKey", CFG.ToggleVoidHideKey)
+        CFG.ToggleDoubleJumpKey = applyKey("ToggleDoubleJumpKey", CFG.ToggleDoubleJumpKey)
+        CFG.ToggleAllUnlockKey = applyKey("ToggleAllUnlockKey", CFG.ToggleAllUnlockKey)
+        CFG.ToggleFlyKey = applyKey("ToggleFlyKey", CFG.ToggleFlyKey)
+        CFG.ToggleNoclipKey = applyKey("ToggleNoclipKey", CFG.ToggleNoclipKey)
+        CFG.ToggleUndergroundKey = applyKey("ToggleUndergroundKey", CFG.ToggleUndergroundKey)
+        CFG.ToggleHideKey = applyKey("ToggleHideKey", CFG.ToggleHideKey)
+    end
+
+    return true
+end
+
+local function refreshConfigFields()
+    for _, f in ipairs(editBoxes) do
+        pcall(function() f.box.Text = f.format(f.get()) end)
+    end
+    for _, f in ipairs(keyBoxes) do
+        pcall(function() f.box.Text = f.get().Name end)
+    end
+    refreshWeaponSlotRow()
+    refreshRemotePlaceRow()
+    refreshSilentHitPartRow()
+    refreshGui()
+    refreshTeamList()
+end
+
+loadConfig = function(silent)
+    local ok, data = pcall(function()
+        if type(isfile) ~= "function" or type(readfile) ~= "function" then
+            error("readfile not supported")
+        end
+        if not isfile(CONFIG_FILE) then return nil end
+        local http = game:GetService("HttpService")
+        return http:JSONDecode(readfile(CONFIG_FILE))
+    end)
+    if not ok then
+        setConfigStatus("状態: 読み込み失敗 " .. tostring(data), false)
+        if not silent then print("RIVALS config load failed: " .. tostring(data)) end
+        return false
+    end
+    if type(data) ~= "table" then
+        setConfigStatus("状態: 設定ファイルなし", false)
+        if not silent then print("RIVALS config not found: " .. CONFIG_FILE) end
+        return false
+    end
+    local applied = applyConfig(data)
+    if not applied then
+        setConfigStatus("状態: 設定ファイルが不正", false)
+        if not silent then print("RIVALS config invalid") end
+        return false
+    end
+
+    if CFG.Underground and isRageFeatureOn() then
+        CFG.Underground = false
+    end
+
+    if not CFG.Fly then stopFly() end
+    if not CFG.Noclip then restoreNoclip() end
+    if not CFG.Underground then stopUnderground() end
+
+    refreshConfigFields()
+
+    if CFG.InfDoubleJump then
+        task.spawn(function() pcall(refreshInfiniteDoubleJumps) end)
+    else
+        disconnectDoubleJumpSignals()
+        restoreDoubleJumps()
+    end
+    task.spawn(applyItemPatch)
+    task.spawn(function() pcall(cosTick) end)
+    if CFG.RemoteRage then
+        task.spawn(function()
+            if initRemoteRage() then remoteEquip() end
+        end)
+    end
+    if CFG.SilentAim then
+        task.spawn(function() pcall(silentTick) end)
+    end
+
+    setConfigStatus("状態: 読み込み済み " .. tostring(os.date("%H:%M:%S")), true)
+    if not silent then print("RIVALS config loaded: " .. CONFIG_FILE) end
+    return true
+end
+
+-- 起動時に設定を自動読み込み
+loadConfig(true)
+
+-- 名前変更・ラウンド開始/終了に備えて1秒ごとに味方判定を同期
+task.spawn(function()
+    while gui.Parent do
+        refreshTeamList()
+        task.wait(1)
+    end
+end)
+
+-- ItemLibrary パッチの同期（モジュール読み込みが遅れた場合の追従）
+task.spawn(function()
+    while gui.Parent do
+        applyItemPatch()
+        task.wait(1)
+    end
+end)
+
+-- Remote Rage の初期化・装備同期（ONの間だけ）
+task.spawn(function()
+    local lastInit = 0
+    local lastEquip = 0
+    while gui.Parent do
+        if CFG.RemoteRage then
+            local now = os.clock()
+            if not Remote.ready and now - lastInit >= 2 then
+                lastInit = now
+                initRemoteRage()
+            end
+            if Remote.ready and now - lastEquip >= 1 then
+                lastEquip = now
+                remoteEquip()
+            end
+        end
+        task.wait(0.1)
+    end
+end)
+
+-- Infinite Double Jump の同期
+task.spawn(function()
+    while gui.Parent do
+        if CFG.InfDoubleJump then
+            pcall(refreshInfiniteDoubleJumps)
+        end
+        task.wait(0.5)
+    end
+end)
+
+-- All Unlock の同期
+task.spawn(function()
+    while gui.Parent do
+        pcall(cosTick)
+        task.wait(0.5)
+    end
+end)
+
+-- Silent Aim の同期（ONの間だけフックを設置）
+task.spawn(function()
+    while gui.Parent do
+        if CFG.SilentAim then
+            pcall(silentTick)
+        end
+        task.wait(0.5)
+    end
+end)
+
+refreshGui()
+configReady = true
+
+local function syncToggleText()
+    toggleBtn.Text = panel.Visible and "X" or "UI"
+end
+
+toggleBtn.Activated:Connect(function()
+    panel.Visible = not panel.Visible
+    syncToggleText()
+end)
+syncToggleText()
+
+showTab("Combat")
+
+if IS_TOUCH then
+    local aimBtn = Instance.new("TextButton")
+    aimBtn.Name = "AimBtn"
+    aimBtn.Size = UDim2.fromOffset(76, 76)
+    aimBtn.AnchorPoint = Vector2.new(1, 0.5)
+    aimBtn.Position = UDim2.new(1, -16, 0.62, 0)
+    aimBtn.BackgroundColor3 = CFG.Fill
+    aimBtn.BackgroundTransparency = 0.45
+    aimBtn.BorderSizePixel = 0
+    aimBtn.Text = "AIM"
+    aimBtn.TextColor3 = Color3.new(1, 1, 1)
+    aimBtn.TextSize = 18
+    aimBtn.Font = Enum.Font.GothamBold
+    aimBtn.Parent = gui
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(1, 0)
+    c.Parent = aimBtn
+
+    aimBtn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch
+            or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            aimHeld = true
+            aimBtn.BackgroundTransparency = 0.15
+        end
+    end)
+    aimBtn.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch
+            or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            aimHeld = false
+            aimBtn.BackgroundTransparency = 0.45
+        end
+    end)
+end
+
+-- ===== キーボード操作（PC用） =====
+UIS.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    local k = input.KeyCode
+    if k == CFG.ToggleAimKey then
+        CFG.Aimbot = not CFG.Aimbot
+        refreshGui()
+    elseif k == CFG.ToggleSilentAimKey then
+        CFG.SilentAim = not CFG.SilentAim
+        if CFG.SilentAim then
+            task.spawn(function() pcall(silentTick) end)
+        end
+        refreshGui()
+    elseif k == CFG.ToggleEspKey then
+        CFG.ESP = not CFG.ESP
+        refreshGui()
+    elseif k == CFG.ToggleRageKey then
+        CFG.RageBot = not CFG.RageBot
+        syncUndergroundWithRage()
+        refreshGui()
+    elseif k == CFG.ToggleBackstabKey then
+        CFG.RageBackstab = not CFG.RageBackstab
+        if CFG.RageBackstab then resetRageOrbit() end
+        syncUndergroundWithRage()
+        refreshGui()
+    elseif k == CFG.ToggleHideKey then
+        CFG.Hide = not CFG.Hide
+        if CFG.Hide then resetOrbit() end
+        refreshGui()
+    elseif k == CFG.ToggleRapidKey then
+        CFG.RapidFire = not CFG.RapidFire
+        task.spawn(applyItemPatch)
+        refreshGui()
+    elseif k == CFG.ToggleMeleeKey then
+        CFG.FastMelee = not CFG.FastMelee
+        task.spawn(applyItemPatch)
+        refreshGui()
+    elseif k == CFG.ToggleRemoteKey then
+        CFG.RemoteRage = not CFG.RemoteRage
+        if CFG.RemoteRage then
+            task.spawn(function()
+                if initRemoteRage() then remoteEquip() end
+            end)
+        end
+        syncUndergroundWithRage()
+        refreshGui()
+    elseif k == CFG.ToggleVoidHideKey then
+        CFG.VoidHide = not CFG.VoidHide
+        syncUndergroundWithRage()
+        refreshGui()
+    elseif k == CFG.ToggleDoubleJumpKey then
+        setInfiniteDoubleJump(not CFG.InfDoubleJump)
+    elseif k == CFG.ToggleAllUnlockKey then
+        setAllUnlock(not CFG.AllUnlock)
+    elseif k == CFG.ToggleFlyKey then
+        setFly(not CFG.Fly)
+    elseif k == CFG.ToggleNoclipKey then
+        setNoclip(not CFG.Noclip)
+    elseif k == CFG.ToggleUndergroundKey then
+        setUnderground(not CFG.Underground)
+    elseif k == Enum.KeyCode.F4 then
+        panel.Visible = not panel.Visible
+        syncToggleText()
+    end
+end)

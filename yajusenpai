@@ -93,7 +93,7 @@ local CFG = {
     RemoteRageBelowOffset     = 5,           -- 真下: 敵の何stud下へ移動するか
     RemoteRageAboveOffset     = 5,           -- 真上: 敵の何stud上へ移動するか
     RemoteRageBehindOffset    = 4,           -- 後ろ: 敵の何stud後ろへ移動するか
-    RemoteRageSlots           = { "Primary" }, -- 武器スロット配列。1番目（Weapon 1）をUIで Primary / Secondary / Melee から切替
+    RemoteRageSlots           = { "Melee" }, -- 武器スロット配列。1番目（Weapon 1）をUIで Primary / Secondary / Melee から切替
 
     -- Void Hide（ONのとき、敵がいないときのボイド(ランダム座標)テレポートをしない）
     VoidHide                  = false,

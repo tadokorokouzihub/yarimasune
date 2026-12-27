@@ -1,54 +1,9 @@
---[[ RIVALS (Roblox) チートスクリプト v5.7
-     機能 : ESP（壁越しハイライト）/ エイムアシスト（カメラ＋体の向き）/
-            Silent Aim（Entity タグ走査＋Raycast/UseItem フックで弾を吸わせる・FOV 10〜900・自動味方判定で敵のみ）/
-            レイジボット（相手の真下を中心に相手を見ながら高速周回＋体も向く）/
-            Backstabレイジ（相手の真後ろに常に位置取り＋体も向く）/
-            ハイド（マップ中心を円に高速旋回）/
-            自動味方判定（EnvironmentID / TeamID から味方・敵を自動判定）/
-            Rapid Fire（ガン連射）/ Fast Melee（近接高速振り）/
-            Remote Rage（RIVALS内部モジュール直叩きのリモート射撃：移動先を選択可）/
-            Infinite Double Jump（二段ジャンプ無限化）/
-            All Unlock（コスメティック全解放）/
-            Fly（キャラクター浮遊：WASD + Space/LeftCtrl）/
-            Noclip（当たり判定無効化）/
-            Underground（今いる場所の真下へ移動）/
-            タブ式UI（Combat / Rage / Misc / ESP / Character / Keybind）/
-            パネル長押しドラッグ移動 /
-            Config 保存・読み込み（自動保存 / 自動読込）
-     変更 : Silent Aim のターゲット判定を自動味方判定（EnvironmentID / TeamID）に一本化し敵のみに適用
-     操作 :
-       [PC]
-         E           押下中 → エイムアシスト
-         RightShift  エイムアシスト ON/OFF
-         X           Silent Aim ON/OFF
-         F2          ESP ON/OFF
-         F3          レイジボット ON/OFF
-         H           ハイド ON/OFF
-         F4          UIパネル表示 / 非表示
-         F5          Backstabレイジ ON/OFF
-         F6          Rapid Fire ON/OFF
-         F7          Fast Melee ON/OFF
-         F8          Remote Rage ON/OFF
-         F9          Infinite Double Jump ON/OFF
-         F10         All Unlock ON/OFF
-         F11         Fly ON/OFF（WASD + Space/LeftCtrl）
-         F12         Noclip ON/OFF
-         U           Underground ON/OFF
-         V           Void Hide ON/OFF
-       [スマホ]
-         右上の UI ボタン … UIパネル表示 / 非表示
-         パネル上部を長押ししてドラッグ → UI移動
-         パネル上部のタブ（Combat / Rage / Misc / ESP / Character / Keybind）をタップ → カテゴリ切替
-         各項目をタップ → ON/OFF、Weapon 1 → Primary / Secondary / Melee 切替
-         Combat タブの Silent Aim / Show FOV / Hit Part（タップで切替）/ Silent FOV（10〜900）
-         Rage タブの Place → 重なる / 真下 / 後ろ / 真上 を切替
-         数値欄をタップ → 入力して確定（inf で無限）
-         Character タブ → Inf Double Jump / Fly / Noclip / Underground / Hide Orbit
-         Keybind タブ → キー名を入力して変更
-         Misc タブ → Save Config / Load Config
-         右側の AIM ボタン … 押している間エイムアシスト（体も向く）
-         Combat タブの AUTO TEAM … 味方・敵を自動判定して表示（タップ不要）
-]]
+--[[ RIVALS (Roblox) チートスクリプト v5.7 + カスタムSkybox / UI画像
+     追加 : カスタムSkybox（raw画像1枚を6面すべてに貼る）＋同画像をUIパネル背景・UIボタン背景に共用
+            画像URLは CFG.SkyImageUrl（拡張子なしJPEGでもOK：保存時に .jpg を付けて getcustomasset）
+            Misc タブ : Skybox [ON/OFF] / Sky Image URL / Reload Skybox [再取得] /
+                        UI Image (Sky) / UI Bg Transparency / UI Btn Transparency
+]]--
 
 local Players    = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -138,7 +93,7 @@ local CFG = {
     RemoteRageBelowOffset     = 5,           -- 真下: 敵の何stud下へ移動するか
     RemoteRageAboveOffset     = 5,           -- 真上: 敵の何stud上へ移動するか
     RemoteRageBehindOffset    = 4,           -- 後ろ: 敵の何stud後ろへ移動するか
-    RemoteRageSlots           = { "Melee" }, -- 武器スロット配列。1番目（Weapon 1）をUIで Primary / Secondary / Melee から切替
+    RemoteRageSlots           = { "Primary" }, -- 武器スロット配列。1番目（Weapon 1）をUIで Primary / Secondary / Melee から切替
 
     -- Void Hide（ONのとき、敵がいないときのボイド(ランダム座標)テレポートをしない）
     VoidHide                  = false,
@@ -152,6 +107,14 @@ local CFG = {
     -- All Unlock（コスメティック全解放）
     AllUnlock           = false,
     ToggleAllUnlockKey  = Enum.KeyCode.F10,
+
+    -- カスタムSkybox（raw画像1枚を6面すべてに貼る＋UI背景/UIボタン共用）
+    SkyCustom                = false,
+    SkyImageUrl              = "https://raw.githubusercontent.com/tadokorokouzihub/yarimasune/refs/heads/main/yaju-senpai",
+    SkyFileExt               = ".jpg",
+    UIUseSkyImage            = true,
+    UIBackgroundTransparency = 0.55,
+    UIButtonTransparency     = 0.25,
 
     -- ESP
     ESP              = false,
@@ -199,6 +162,19 @@ pcall(function()
         end
     end
     sharedEnv.RivalsCheatNoclipState = nil
+end)
+
+-- カスタムSkybox の後始末（再実行時）
+pcall(function()
+    local hidden = sharedEnv.RivalsCheatSkyHidden
+    if type(hidden) == "table" then
+        for c, parent in pairs(hidden) do
+            pcall(function() if parent then c.Parent = parent end end)
+        end
+        sharedEnv.RivalsCheatSkyHidden = nil
+    end
+    local s = game:GetService("Lighting"):FindFirstChild("RivalsCheatSky")
+    if s then s:Destroy() end
 end)
 
 -- Infinite Double Jump の前回購読を後始末
@@ -1350,7 +1326,6 @@ Players.PlayerRemoving:Connect(function(plr)
 end)
 
 -- ===== Silent Aim（CollectionService "Entity" タグ + GetEntitiesFromRaycast / UseItem.FireServer フック） =====
--- 自動味方判定（EnvironmentID / TeamID）で敵のみを対象にする。
 local SILENT_TOKEN = {}
 local silentEnv = (type(getgenv) == "function") and getgenv() or _G
 pcall(function()
@@ -1385,12 +1360,10 @@ local function silentOwnerOf(entity)
     return nil
 end
 
--- チームチェック：同じ Environment にいて TeamID が違う相手（= isEnemy）だけを対象にする
 local function silentTarget()
     local cam = workspace.CurrentCamera
     if not cam then return nil end
 
-    -- 自分がラウンドに参加していないと敵味方を判定できないので対象なし
     if not if_player_is_on_round_or_another(LP) then return nil end
 
     local cs = game:GetService("CollectionService")
@@ -1406,7 +1379,6 @@ local function silentTarget()
         if entity ~= nil and entity ~= myChar
             and not (myChar ~= nil and entity:IsDescendantOf(myChar)) then
             local owner = silentOwnerOf(entity)
-            -- 敵と判定できた相手だけを対象にする（味方・オーナー不明は除外）
             if owner ~= nil and owner ~= LP and isEnemy(owner) then
                 local part = entity:FindFirstChild(CFG.SilentAimHitPart or "Head", true)
                 if part and part:IsA("BasePart") then
@@ -2260,7 +2232,7 @@ toggleBtn.Position = UDim2.new(1, -10, 0, 8)
 toggleBtn.BackgroundColor3 = COL_BG
 toggleBtn.BackgroundTransparency = 0.15
 toggleBtn.BorderSizePixel = 0
-toggleBtn.Text = "X"
+toggleBtn.Text = ""
 toggleBtn.TextColor3 = COL_TEXT
 toggleBtn.TextSize = 16
 toggleBtn.Font = Enum.Font.GothamBold
@@ -2271,6 +2243,33 @@ local toggleCorner = Instance.new("UICorner")
 toggleCorner.CornerRadius = UDim.new(0, 10)
 toggleCorner.Parent = toggleBtn
 
+-- UI表示ボタン背景（Skyboxと同じ画像を共用）
+local toggleImg = Instance.new("ImageLabel")
+toggleImg.Name = "BgImage"
+toggleImg.Size = UDim2.new(1, 0, 1, 0)
+toggleImg.BackgroundTransparency = 1
+toggleImg.BorderSizePixel = 0
+toggleImg.ImageTransparency = 0.25
+toggleImg.ScaleType = Enum.ScaleType.Crop
+toggleImg.ZIndex = 1
+toggleImg.Parent = toggleBtn
+
+local toggleImgCorner = Instance.new("UICorner")
+toggleImgCorner.CornerRadius = UDim.new(0, 10)
+toggleImgCorner.Parent = toggleImg
+
+local toggleLabel = Instance.new("TextLabel")
+toggleLabel.Name = "Label"
+toggleLabel.Size = UDim2.new(1, 0, 1, 0)
+toggleLabel.BackgroundTransparency = 1
+toggleLabel.Font = Enum.Font.GothamBold
+toggleLabel.TextSize = 16
+toggleLabel.TextColor3 = COL_TEXT
+toggleLabel.TextStrokeTransparency = 0.35
+toggleLabel.Text = "UI"
+toggleLabel.ZIndex = 2
+toggleLabel.Parent = toggleBtn
+
 local panel = Instance.new("Frame")
 panel.Name = "Panel"
 panel.Size = UDim2.fromOffset(360, 620)
@@ -2279,11 +2278,214 @@ panel.Position = UDim2.new(1, -10, 0, 58)
 panel.BackgroundColor3 = COL_BG
 panel.BackgroundTransparency = 0.15
 panel.BorderSizePixel = 0
+panel.ClipsDescendants = true
 panel.Parent = gui
 
 local panelCorner = Instance.new("UICorner")
 panelCorner.CornerRadius = UDim.new(0, 10)
 panelCorner.Parent = panel
+
+-- パネル背景（最背面 ZIndex=0）
+local panelBg = Instance.new("ImageLabel")
+panelBg.Name = "BgImage"
+panelBg.Size = UDim2.new(1, 0, 1, 0)
+panelBg.BackgroundTransparency = 1
+panelBg.BorderSizePixel = 0
+panelBg.ImageTransparency = 0.55
+panelBg.ScaleType = Enum.ScaleType.Crop
+panelBg.ZIndex = 0
+panelBg.Parent = panel
+
+local panelBgCorner = Instance.new("UICorner")
+panelBgCorner.CornerRadius = UDim.new(0, 10)
+panelBgCorner.Parent = panelBg
+
+-- ===== カスタムSkybox / UI画像（単一raw画像を6面＋UIで共用） =====
+local SKY_NAME = "RivalsCheatSky"
+local SKY_DIR  = "Cryptic Hub/Skybox"
+local SKY_LOCAL_BASE = SKY_DIR .. "/yaju-senpai"
+local SKY_PROPS = { "SkyboxFt", "SkyboxBk", "SkyboxLf", "SkyboxRt", "SkyboxUp", "SkyboxDn" }
+
+local SkyAsset = {
+    asset = nil,
+    loading = false,
+    loadToken = 0,
+    applied = false,
+    sky = nil,
+    hidden = {},
+}
+
+local function skyExt()
+    local ext = CFG.SkyFileExt or ".jpg"
+    if string.sub(ext, 1, 1) ~= "." then ext = "." .. ext end
+    return ext
+end
+
+local function skyLocalPath()
+    return SKY_LOCAL_BASE .. skyExt()
+end
+
+local function skyEnsureFolder()
+    pcall(function()
+        if type(isfolder) ~= "function" or type(makefolder) ~= "function" then return end
+        if not isfolder("Cryptic Hub") then makefolder("Cryptic Hub") end
+        if not isfolder(SKY_DIR) then makefolder(SKY_DIR) end
+    end)
+end
+
+local function skyHttpGet(url)
+    if not url or url == "" then return nil end
+    local ok, body = pcall(function() return game:HttpGet(url, true) end)
+    if ok and type(body) == "string" and #body > 512
+        and not string.find(body, "<html", 1, true)
+        and not string.find(body, "404: Not Found", 1, true) then
+        return body
+    end
+    local reqFn = (type(syn) == "table" and type(syn.request) == "function" and syn.request)
+        or (type(request) == "function" and request)
+        or (type(http_request) == "function" and http_request)
+        or nil
+    if reqFn then
+        local ok2, res = pcall(reqFn, { Url = url, Method = "GET" })
+        if ok2 and type(res) == "table" and type(res.Body) == "string" and #res.Body > 512 then
+            return res.Body
+        end
+    end
+    return nil
+end
+
+local function skyResolve(force)
+    local url = tostring(CFG.SkyImageUrl or "")
+    url = string.gsub(url, "^%s*(.-)%s*$", "%1")
+    if url == "" then return nil end
+    local path = skyLocalPath()
+    local canFile = type(isfile) == "function" and type(writefile) == "function"
+    if canFile then
+        local exists = false
+        pcall(function() exists = isfile(path) end)
+        if force or not exists then
+            local body = skyHttpGet(url)
+            if body then
+                skyEnsureFolder()
+                pcall(writefile, path, body)
+                exists = true
+            end
+        end
+        if exists and type(getcustomasset) == "function" then
+            local okA, asset = pcall(getcustomasset, path)
+            if okA and type(asset) == "string" and asset ~= "" then
+                return asset
+            end
+        end
+    end
+    -- getcustomasset が無い環境は raw URL を直接渡す
+    return url
+end
+
+local function skyGetOrCreate()
+    if SkyAsset.sky and SkyAsset.sky.Parent then return SkyAsset.sky end
+    local lighting = game:GetService("Lighting")
+    local sky = lighting:FindFirstChild(SKY_NAME)
+    if not sky then
+        sky = Instance.new("Sky")
+        sky.Name = SKY_NAME
+        sky.Parent = lighting
+    end
+    SkyAsset.sky = sky
+    return sky
+end
+
+local function skyDisableOthers()
+    local lighting = game:GetService("Lighting")
+    for _, c in ipairs(lighting:GetChildren()) do
+        if c:IsA("Sky") and c.Name ~= SKY_NAME and SkyAsset.hidden[c] == nil then
+            SkyAsset.hidden[c] = c.Parent
+            pcall(function() c.Parent = nil end)
+        end
+    end
+    sharedEnv.RivalsCheatSkyHidden = SkyAsset.hidden
+end
+
+local function skyRestoreOthers()
+    for c, parent in pairs(SkyAsset.hidden) do
+        pcall(function() if parent then c.Parent = parent end end)
+        SkyAsset.hidden[c] = nil
+    end
+    sharedEnv.RivalsCheatSkyHidden = nil
+end
+
+local function updateUiImages()
+    local img = ""
+    if CFG.UIUseSkyImage then
+        img = SkyAsset.asset or tostring(CFG.SkyImageUrl or "")
+    end
+    panelBg.Image = img
+    toggleImg.Image = img
+    panelBg.ImageTransparency = math.clamp(tonumber(CFG.UIBackgroundTransparency) or 0.55, 0, 1)
+    toggleImg.ImageTransparency = math.clamp(tonumber(CFG.UIButtonTransparency) or 0.25, 0, 1)
+end
+
+local function skyApply()
+    if not SkyAsset.asset then return false end
+    local sky = skyGetOrCreate()
+    if not sky then return false end
+    for _, prop in ipairs(SKY_PROPS) do
+        pcall(function() sky[prop] = SkyAsset.asset end)
+    end
+    skyDisableOthers()
+    SkyAsset.applied = true
+    updateUiImages()
+    return true
+end
+
+local function skyTeardown()
+    if SkyAsset.sky then
+        pcall(function() SkyAsset.sky:Destroy() end)
+        SkyAsset.sky = nil
+    end
+    local leftover = game:GetService("Lighting"):FindFirstChild(SKY_NAME)
+    if leftover then pcall(function() leftover:Destroy() end) end
+    skyRestoreOthers()
+    SkyAsset.applied = false
+end
+
+local function skyLoad(force)
+    if SkyAsset.loading then return end
+    SkyAsset.loading = true
+    SkyAsset.loadToken = SkyAsset.loadToken + 1
+    local token = SkyAsset.loadToken
+    task.spawn(function()
+        local asset = skyResolve(force)
+        if token ~= SkyAsset.loadToken then return end
+        SkyAsset.loading = false
+        if asset then
+            SkyAsset.asset = asset
+            if CFG.SkyCustom then skyApply() end
+        end
+        updateUiImages()
+    end)
+end
+
+local function skyReload(force)
+    SkyAsset.loadToken = SkyAsset.loadToken + 1
+    SkyAsset.loading = false
+    SkyAsset.asset = nil
+    SkyAsset.applied = false
+    updateUiImages()
+    if CFG.SkyCustom then
+        skyLoad(force)
+    end
+end
+
+local function skyEnable()
+    if SkyAsset.asset then
+        skyApply()
+    else
+        skyLoad(false)
+    end
+end
+
+updateUiImages()
 
 -- ===== 上部ドラッグバー（長押しでUI移動） =====
 local dragBar = Instance.new("TextButton")
@@ -2296,6 +2498,7 @@ dragBar.BorderSizePixel = 0
 dragBar.AutoButtonColor = false
 dragBar.Active = true
 dragBar.Text = ""
+dragBar.ZIndex = 3
 dragBar.Parent = panel
 
 local dragBarCorner = Instance.new("UICorner")
@@ -2312,6 +2515,7 @@ dragTitle.TextXAlignment = Enum.TextXAlignment.Left
 dragTitle.TextColor3 = COL_TEXT
 dragTitle.Text = "RIVALS Cheat"
 dragTitle.Active = false
+dragTitle.ZIndex = 4
 dragTitle.Parent = dragBar
 
 local dragHint = Instance.new("TextLabel")
@@ -2325,6 +2529,7 @@ dragHint.TextXAlignment = Enum.TextXAlignment.Right
 dragHint.TextColor3 = COL_OFF
 dragHint.Text = "長押しで移動"
 dragHint.Active = false
+dragHint.ZIndex = 4
 dragHint.Parent = dragBar
 
 local dragInput = nil
@@ -2393,6 +2598,7 @@ tabBar.Name = "TabBar"
 tabBar.BackgroundTransparency = 1
 tabBar.Position = UDim2.new(0, 8, 0, 32)
 tabBar.Size = UDim2.new(1, -16, 0, 28)
+tabBar.ZIndex = 3
 tabBar.Parent = panel
 
 local tabLayout = Instance.new("UIListLayout")
@@ -2413,6 +2619,7 @@ local function makePage(name)
     p.CanvasSize = UDim2.new(0, 0, 0, 0)
     p.AutomaticCanvasSize = Enum.AutomaticSize.Y
     p.Visible = false
+    p.ZIndex = 3
     p.Parent = panel
 
     local layout = Instance.new("UIListLayout")
@@ -2439,6 +2646,7 @@ for i, name in ipairs(TABS) do
     b.TextColor3 = COL_OFF
     b.TextSize = 9
     b.Font = Enum.Font.GothamBold
+    b.ZIndex = 4
     b.Parent = tabBar
 
     local c = Instance.new("UICorner")
@@ -2473,6 +2681,7 @@ end
 local rowLabels = {}
 local editBoxes = {}
 local keyBoxes = {}
+local textBoxes = {}
 
 local function newCounter()
     local n = 0
@@ -2732,6 +2941,57 @@ local function makeKeyRow(page, order, labelText, getKey, setKey)
     table.insert(keyBoxes, { box = box, get = getKey })
 end
 
+local function makeTextRow(page, order, labelText, getValue, setValue)
+    local row = Instance.new("Frame")
+    row.Name = "Text_" .. order
+    row.Size = UDim2.new(1, -8, 0, 34)
+    row.LayoutOrder = order
+    row.BackgroundColor3 = COL_ROW
+    row.BorderSizePixel = 0
+    row.Parent = page
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = row
+
+    local lbl = Instance.new("TextLabel")
+    lbl.BackgroundTransparency = 1
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.Size = UDim2.new(1, -192, 1, 0)
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextColor3 = COL_TEXT
+    lbl.Text = labelText
+    lbl.Parent = row
+
+    local box = Instance.new("TextBox")
+    box.Name = "TextValueBox"
+    box.AnchorPoint = Vector2.new(1, 0.5)
+    box.Position = UDim2.new(1, -8, 0.5, 0)
+    box.Size = UDim2.fromOffset(170, 22)
+    box.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+    box.BorderSizePixel = 0
+    box.Font = Enum.Font.Gotham
+    box.TextSize = 9
+    box.TextColor3 = COL_ON
+    box.ClearTextOnFocus = false
+    box.Text = tostring(getValue() or "")
+    box.Parent = row
+
+    local bc = Instance.new("UICorner")
+    bc.CornerRadius = UDim.new(0, 5)
+    bc.Parent = box
+
+    box.FocusLost:Connect(function()
+        pcall(setValue, box.Text)
+        markConfigDirty()
+        box.Text = tostring(getValue() or "")
+    end)
+
+    table.insert(textBoxes, { box = box, get = getValue })
+end
+
 -- ===== 共通リフレッシュ =====
 local function refreshGui()
     setRow("Aimbot", CFG.Aimbot)
@@ -2753,6 +3013,8 @@ local function refreshGui()
     setRow("Underground", CFG.Underground)
     setRow("Hide Orbit", CFG.Hide)
     setRow("Hide Face Tangent", CFG.HideFaceTangent)
+    setRow("Skybox", CFG.SkyCustom)
+    setRow("UI Image (Sky)", CFG.UIUseSkyImage)
     markConfigDirty()
 end
 
@@ -3053,7 +3315,7 @@ makeEditRow(ragePage, ro(), "Behind Offset (studs)",
     function(v) CFG.RemoteRageBehindOffset = v end,
     function(v) return math.max(v, 0.5) end)
 
--- ===== Misc ページ（All Unlock / Rapid Fire / Fast Melee / Config） =====
+-- ===== Misc ページ（All Unlock / Rapid Fire / Fast Melee / Skybox / Config） =====
 local miscPage = pages["Misc"]
 local mo = newCounter()
 
@@ -3129,6 +3391,54 @@ configStatusLabel.TextWrapped = true
 configStatusLabel.TextColor3 = COL_ON
 configStatusLabel.Text = "状態: 未保存"
 configStatusLabel.Parent = miscPage
+
+-- ===== CUSTOM SKYBOX（raw画像1枚で6面） =====
+makeHeader(miscPage, mo(), "CUSTOM SKYBOX（raw画像1枚で6面）")
+makeRow(miscPage, mo(), "Skybox", function()
+    CFG.SkyCustom = not CFG.SkyCustom
+    if CFG.SkyCustom then
+        skyEnable()
+    else
+        skyTeardown()
+    end
+    refreshGui()
+end)
+makeTextRow(miscPage, mo(), "Sky Image URL", function() return CFG.SkyImageUrl end, function(v)
+    CFG.SkyImageUrl = v
+    skyReload(true)
+end)
+makeRow(miscPage, mo(), "Reload Skybox", function()
+    skyReload(true)
+end)
+do
+    local lbl = rowLabels["Reload Skybox"]
+    if lbl then
+        lbl.Text = "Reload Skybox  [再取得]"
+        lbl.TextColor3 = COL_TEXT
+    end
+end
+
+-- ===== UI THEME（Skyと同じ画像を共用） =====
+makeHeader(miscPage, mo(), "UI THEME（Skyと同じ画像を共用）")
+makeRow(miscPage, mo(), "UI Image (Sky)", function()
+    CFG.UIUseSkyImage = not CFG.UIUseSkyImage
+    updateUiImages()
+    refreshGui()
+end)
+makeEditRow(miscPage, mo(), "UI Bg Transparency",
+    function() return CFG.UIBackgroundTransparency end,
+    function(v)
+        CFG.UIBackgroundTransparency = v
+        updateUiImages()
+    end,
+    function(v) return math.clamp(v, 0, 1) end)
+makeEditRow(miscPage, mo(), "UI Btn Transparency",
+    function() return CFG.UIButtonTransparency end,
+    function(v)
+        CFG.UIButtonTransparency = v
+        updateUiImages()
+    end,
+    function(v) return math.clamp(v, 0, 1) end)
 
 -- ===== ESP ページ =====
 local espPage = pages["ESP"]
@@ -3411,7 +3721,7 @@ end
 
 local function collectConfig()
     return {
-        Version = 7,
+        Version = 8,
         Aimbot = CFG.Aimbot,
         AimTurnBody = CFG.AimTurnBody,
         Smooth = CFG.Smooth,
@@ -3458,6 +3768,12 @@ local function collectConfig()
         InfDoubleJump = CFG.InfDoubleJump,
         MaxDoubleJumps = CFG.MaxDoubleJumps,
         AllUnlock = CFG.AllUnlock,
+        SkyCustom = CFG.SkyCustom,
+        SkyImageUrl = CFG.SkyImageUrl,
+        SkyFileExt = CFG.SkyFileExt,
+        UIUseSkyImage = CFG.UIUseSkyImage,
+        UIBackgroundTransparency = CFG.UIBackgroundTransparency,
+        UIButtonTransparency = CFG.UIButtonTransparency,
         ESP = CFG.ESP,
         FillTransparency = CFG.FillTransparency,
         Fill = {
@@ -3612,6 +3928,13 @@ local function applyConfig(data)
 
     CFG.AllUnlock = readBool("AllUnlock", CFG.AllUnlock)
 
+    CFG.SkyCustom = readBool("SkyCustom", CFG.SkyCustom)
+    if type(data.SkyImageUrl) == "string" then CFG.SkyImageUrl = data.SkyImageUrl end
+    if type(data.SkyFileExt) == "string" then CFG.SkyFileExt = data.SkyFileExt end
+    CFG.UIUseSkyImage = readBool("UIUseSkyImage", CFG.UIUseSkyImage)
+    CFG.UIBackgroundTransparency = math.clamp(readNum("UIBackgroundTransparency", CFG.UIBackgroundTransparency), 0, 1)
+    CFG.UIButtonTransparency = math.clamp(readNum("UIButtonTransparency", CFG.UIButtonTransparency), 0, 1)
+
     CFG.ESP = readBool("ESP", CFG.ESP)
     CFG.FillTransparency = readNum("FillTransparency", CFG.FillTransparency)
     if type(data.Fill) == "table" then
@@ -3655,6 +3978,10 @@ local function applyConfig(data)
 end
 
 local function refreshConfigFields()
+    for _, f in ipairs(textBoxes) do
+        pcall(function() f.box.Text = tostring(f.get() or "") end)
+    end
+    updateUiImages()
     for _, f in ipairs(editBoxes) do
         pcall(function() f.box.Text = f.format(f.get()) end)
     end
@@ -3793,11 +4120,37 @@ task.spawn(function()
     end
 end)
 
+-- カスタムSkybox の同期（ONの間だけ適用・再取得を監視）
+task.spawn(function()
+    local lastTry = 0
+    local lastHide = 0
+    while gui.Parent do
+        if CFG.SkyCustom then
+            local now = os.clock()
+            if SkyAsset.applied then
+                if now - lastHide >= 2 then
+                    lastHide = now
+                    pcall(skyDisableOthers)
+                end
+            elseif not SkyAsset.loading and now - lastTry >= 1.5 then
+                lastTry = now
+                if SkyAsset.asset then
+                    skyApply()
+                else
+                    skyLoad(false)
+                end
+            end
+        end
+        task.wait(0.25)
+    end
+end)
+
 refreshGui()
 configReady = true
 
 local function syncToggleText()
-    toggleBtn.Text = panel.Visible and "X" or "UI"
+    toggleBtn.Text = ""
+    toggleLabel.Text = panel.Visible and "X" or "UI"
 end
 
 toggleBtn.Activated:Connect(function()

@@ -76,6 +76,11 @@ local CFG = {
     Underground          = false,
     ToggleUndergroundKey = Enum.KeyCode.U,
     UndergroundDepth     = 7,
+    -- Anti-UE Rage Underground（Steppedで地上復帰・レイジ併用可）
+    AntiUEUnderground      = false,
+    ToggleAntiUEKey        = Enum.KeyCode.J,
+    AntiUEUndergroundDepth = 7,
+    AntiUEShowSelf         = true,
 
     -- Rapid Fire
     RapidFire        = false,
@@ -144,6 +149,11 @@ pcall(function() RunService:UnbindFromRenderStep("RivalsCheatHide") end)
 pcall(function() RunService:UnbindFromRenderStep("RivalsCheatRemoteRestore") end)
 pcall(function() RunService:UnbindFromRenderStep("RivalsCheatFly") end)
 pcall(function() RunService:UnbindFromRenderStep("RivalsCheatUndergroundRestore") end)
+pcall(function() RunService:UnbindFromRenderStep("RivalsCheatAUEUnderground") end)
+pcall(function()
+    local env = (type(shared) == "table") and shared or _G
+    if type(env.RivalsAUECleanup) == "function" then env.RivalsAUECleanup() end
+end)
 pcall(function() RunService:UnbindFromRenderStep("RivalsCheatSilentFov") end)
 for _, d in ipairs(workspace:GetDescendants()) do
     if d.Name == "RC_ESP" then d:Destroy() end
@@ -822,6 +832,128 @@ RunService.Heartbeat:Connect(function()
     end)
 end)
 
+-- ===== Anti-UE Rage Underground =====
+local AUE_RENDER = "RivalsCheatAUEUnderground"
+
+local AUE = {
+    active = false,
+    root = nil,
+    surfaceCF = nil,
+    surfaceVel = nil,
+    surfaceRot = nil,
+    buriedCF = nil,
+    steppedConn = nil,
+    renderBound = false,
+    hbConn = nil,
+}
+
+local function aueApply(root, cf, vel, rot)
+    if not root or not root.Parent then return end
+    root.CFrame = cf
+    if vel then root.AssemblyLinearVelocity = vel end
+    if rot then root.AssemblyAngularVelocity = rot end
+end
+
+local function aueStop()
+    if AUE.renderBound then
+        pcall(function() RunService:UnbindFromRenderStep(AUE_RENDER) end)
+        AUE.renderBound = false
+    end
+    if AUE.steppedConn then
+        pcall(function() AUE.steppedConn:Disconnect() end)
+        AUE.steppedConn = nil
+    end
+    if AUE.active then
+        AUE.active = false
+        local char = LP.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if root and AUE.surfaceCF then
+            aueApply(root, AUE.surfaceCF, Vector3.zero, Vector3.zero)
+        end
+    end
+    AUE.surfaceCF, AUE.surfaceVel, AUE.surfaceRot, AUE.buriedCF = nil, nil, nil, nil
+    AUE.root = nil
+end
+
+local function aueRoot()
+    local char = LP.Character
+    if not char then return nil end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum and hum.Health <= 0 then return nil end
+    return char:FindFirstChild("HumanoidRootPart")
+end
+
+AUE.hbConn = RunService.Heartbeat:Connect(function()
+    if not CFG.AntiUEUnderground then
+        if AUE.active then aueStop() end
+        return
+    end
+    local root = aueRoot()
+    if not root then
+        if AUE.active then aueStop() end
+        return
+    end
+
+    if root ~= AUE.root then          -- リスポーンでRootPartが替わった
+        AUE.root = root
+        if AUE.active then
+            AUE.active = false
+            if AUE.steppedConn then
+                pcall(function() AUE.steppedConn:Disconnect() end)
+                AUE.steppedConn = nil
+            end
+        end
+    end
+
+    -- ここに来る root は「Steppedで地上に戻された後」の位置
+    local surfaceCF  = root.CFrame
+    local surfaceVel = root.AssemblyLinearVelocity
+    local surfaceRot = root.AssemblyAngularVelocity
+    local depth = math.max(tonumber(CFG.AntiUEUndergroundDepth) or 7, 0)
+
+    AUE.surfaceCF  = surfaceCF
+    AUE.surfaceVel = surfaceVel
+    AUE.surfaceRot = surfaceRot
+    AUE.buriedCF   = CFrame.new(surfaceCF.Position - Vector3.new(0, depth, 0)) * surfaceCF.Rotation
+
+    -- ① デシンク：サーバーに送る位置
+    root.CFrame = AUE.buriedCF
+
+    if not AUE.active then
+        AUE.active = true
+
+        -- ② 物理の直前：地上に戻す（移動・落下は普通に計算）
+        AUE.steppedConn = RunService.Stepped:Connect(function()
+            if not AUE.active or not CFG.AntiUEUnderground then return end
+            local r = AUE.root
+            if r and r.Parent and AUE.surfaceCF then
+                aueApply(r, AUE.surfaceCF, AUE.surfaceVel, AUE.surfaceRot)
+            end
+        end)
+
+        -- ③ カメラ計算の直前：自分にも潜った位置を見せる
+        if not AUE.renderBound then
+            RunService:BindToRenderStep(AUE_RENDER, Enum.RenderPriority.Camera.Value - 1, function()
+                if not AUE.active then return end
+                local r = AUE.root
+                if r and r.Parent then
+                    local cf = (CFG.AntiUEShowSelf ~= false) and AUE.buriedCF or AUE.surfaceCF
+                    if cf then aueApply(r, cf, AUE.surfaceVel, AUE.surfaceRot) end
+                end
+            end)
+            AUE.renderBound = true
+        end
+    end
+end)
+
+sharedEnv.RivalsAUECleanup = function()
+    aueStop()
+    if AUE.hbConn then
+        pcall(function() AUE.hbConn:Disconnect() end)
+        AUE.hbConn = nil
+    end
+end
+
 RunService.Heartbeat:Connect(updateESP)
 
 -- ===== Rapid Fire / Fast Melee =====
@@ -921,7 +1053,7 @@ local MELEE_KEYWORDS = {
     "pickaxe", "candy", "slap", "branch", "frying",
 }
 
-local function getToolText(tool)
+function getToolText(tool)
     local t = string.lower(tool.Name)
     local tip = tool:FindFirstChild("ToolTip")
     if tip and tip:IsA("StringValue") then
@@ -930,7 +1062,7 @@ local function getToolText(tool)
     return t
 end
 
-local function hasGunMarker(tool)
+function hasGunMarker(tool)
     local handle = tool:FindFirstChild("Handle")
     if not handle then return false end
     for _, d in ipairs(handle:GetChildren()) do
@@ -946,7 +1078,7 @@ local function hasGunMarker(tool)
     return false
 end
 
-local function isMeleeTool(tool)
+function isMeleeTool(tool)
     if hasGunMarker(tool) then return false end
     local t = getToolText(tool)
     for _, kw in ipairs(MELEE_KEYWORDS) do
@@ -959,7 +1091,7 @@ end
 
 local nextActivate = 0
 
-local function sendMouseDown()
+function sendMouseDown()
     local cam = workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
     local ok = pcall(function()
@@ -968,7 +1100,7 @@ local function sendMouseDown()
     return ok
 end
 
-local function sendMouseUp()
+function sendMouseUp()
     local cam = workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
     pcall(function()
@@ -1024,7 +1156,7 @@ local function cref(v)
     return v
 end
 
-local function tryWait(parent, name, timeout)
+function tryWait(parent, name, timeout)
     if not parent then return nil end
     local child = parent:FindFirstChild(name)
     if child then return child end
@@ -1065,9 +1197,9 @@ local function initRemoteRage()
     return ok and Remote.ready
 end
 
-local REMOTE_SLOTS = { Primary = 1, Secondary = 2, Melee = 3 }
+REMOTE_SLOTS = { Primary = 1, Secondary = 2, Melee = 3 }
 
-local function remoteSlotNumber()
+function remoteSlotNumber()
     local slot = CFG.RemoteRageSlots and CFG.RemoteRageSlots[1] or "Melee"
     return REMOTE_SLOTS[slot] or 3
 end
@@ -1078,7 +1210,7 @@ local function remoteEquip()
     pcall(function() fc.LocalFighter:EquipItem(remoteSlotNumber()) end)
 end
 
-local function isRemoteEnemy(player)
+function isRemoteEnemy(player)
     if not player or player == LP then return false end
 
     if if_player_is_on_round_or_another(LP) then
@@ -1106,7 +1238,7 @@ local function isRemoteEnemy(player)
     return false
 end
 
-local function remoteGetClosestTarget()
+function remoteGetClosestTarget()
     local char = LP.Character
     if not char then return nil end
     local myRoot = char:FindFirstChild("HumanoidRootPart")
@@ -1136,7 +1268,7 @@ local function remoteGetClosestTarget()
     return closestPlayer, closestRoot, closestHead
 end
 
-local function getRandomVoidPosition()
+function getRandomVoidPosition()
     local range = CFG.RemoteRageVoidRange
     return Vector3.new(
         math.floor(math.random() * (range + 1)),
@@ -1145,7 +1277,7 @@ local function getRandomVoidPosition()
     )
 end
 
-local function remotePlaceCF(targetRoot, targetHead)
+function remotePlaceCF(targetRoot, targetHead)
     local place = CFG.RemoteRagePlace or "Overlap"
     local lookTargetPos = (targetHead or targetRoot).Position
 
@@ -1177,7 +1309,7 @@ local function remotePlaceCF(targetRoot, targetHead)
     return targetRoot.CFrame
 end
 
-local function remoteUpdateDeflection()
+function remoteUpdateDeflection()
     local fc = Remote.fighterCtrl
     if not fc or not fc.Objects then return end
     pcall(function()
@@ -1201,7 +1333,7 @@ local function remoteUpdateDeflection()
     end)
 end
 
-local function remoteGetUseItem()
+function remoteGetUseItem()
     local repS = Remote.repS
     if not repS then return nil end
     local remotes = repS:FindFirstChild("Remotes")
@@ -1210,7 +1342,7 @@ local function remoteGetUseItem()
     return fighter and fighter:FindFirstChild("UseItem")
 end
 
-local function remoteStep()
+function remoteStep()
     if not CFG.RemoteRage then return end
     if not Remote.ready then return end
 
@@ -1355,7 +1487,7 @@ local Silent = {
     circle = nil,
 }
 
-local function silentOwnerOf(entity)
+function silentOwnerOf(entity)
     if not entity then return nil end
     local ok, plr = pcall(function() return Players:GetPlayerFromCharacter(entity) end)
     if ok and plr then return plr end
@@ -1368,7 +1500,7 @@ local function silentOwnerOf(entity)
     return nil
 end
 
-local function silentTarget()
+function silentTarget()
     local cam = workspace.CurrentCamera
     if not cam then return nil end
 
@@ -1405,7 +1537,7 @@ local function silentTarget()
     return bestPart
 end
 
-local function silentCFD(origin, part)
+function silentCFD(origin, part)
     local cf = part.CFrame
     local d = {}
     d[utf8.char(1)] = {
@@ -1417,7 +1549,7 @@ local function silentCFD(origin, part)
     return d
 end
 
-local function silentResolve()
+function silentResolve()
     if Silent.ready then return true end
     local ok = pcall(function()
         local reps = game:GetService("ReplicatedStorage")
@@ -1442,7 +1574,7 @@ local function silentResolve()
     return ok and Silent.ready
 end
 
-local function silentTryGun()
+function silentTryGun()
     if Silent.gunModule then return end
     pcall(function()
         local ps = LP:FindFirstChild("PlayerScripts")
@@ -1462,7 +1594,7 @@ local function silentTryGun()
     end)
 end
 
-local function silentHookRaycast()
+function silentHookRaycast()
     if Silent.raycastHooked then return end
     local GU = Silent.gameplayUtil
     if not GU then return end
@@ -1485,7 +1617,7 @@ local function silentHookRaycast()
     Silent.raycastHooked = true
 end
 
-local function silentHookFireServer()
+function silentHookFireServer()
     if Silent.fireHooked then return end
     local reps = Silent.reps
     if not reps then return end
@@ -1521,7 +1653,7 @@ local function silentHookFireServer()
     return ok
 end
 
-local function silentCleanup()
+function silentCleanup()
     if Silent.circle then
         pcall(function()
             Silent.circle.Visible = false
@@ -1554,7 +1686,7 @@ end
 
 silentEnv.RivalsSilentAimCleanup = silentCleanup
 
-local function silentTick()
+function silentTick()
     if not CFG.SilentAim then return end
     if not Silent.ready then
         if not silentResolve() then return end
@@ -1564,7 +1696,7 @@ local function silentTick()
     if not Silent.fireHooked then silentHookFireServer() end
 end
 
-local function silentEnsureCircle()
+function silentEnsureCircle()
     if Silent.circle then return Silent.circle end
     local ok, circle = pcall(function()
         local c = Drawing.new("Circle")
@@ -1722,7 +1854,7 @@ local Cosmetics = {
     modelCache = {},
 }
 
-local function cosEnv()
+function cosEnv()
     if type(getgenv) == "function" then
         local ok, e = pcall(getgenv)
         if ok and type(e) == "table" then return e end
@@ -1730,7 +1862,7 @@ local function cosEnv()
     return _G
 end
 
-local function cosChild(parent, ...)
+function cosChild(parent, ...)
     local node = parent
     for _, name in ipairs({ ... }) do
         if not node then return nil end
@@ -1740,7 +1872,7 @@ local function cosChild(parent, ...)
     return node
 end
 
-local function cosResolveModules()
+function cosResolveModules()
     local ok = pcall(function()
         local rs = game:GetService("ReplicatedStorage")
         local scripts = LP:FindFirstChild("PlayerScripts") or LP:WaitForChild("PlayerScripts", 1)
@@ -1781,7 +1913,7 @@ local function cosResolveModules()
     return ok and Cosmetics.modulesReady
 end
 
-local function cosGet(key)
+function cosGet(key)
     local pdc = Cosmetics.pdc
     if not pdc or not pdc.CurrentData then return nil end
     local ok, v = pcall(function() return pdc.CurrentData:Get(key) end)
@@ -1789,7 +1921,7 @@ local function cosGet(key)
     return nil
 end
 
-local function cosForeignFighter(object)
+function cosForeignFighter(object)
     if type(object) ~= "table" then return false end
     local item = rawget(object, "ClientItem") or object
     local fighter = type(item) == "table" and rawget(item, "ClientFighter")
@@ -1798,7 +1930,7 @@ local function cosForeignFighter(object)
     return owner ~= nil and owner ~= LP
 end
 
-local function cosForeignArgs(...)
+function cosForeignArgs(...)
     for i = 1, math.min(select("#", ...), 3) do
         if cosForeignFighter((select(i, ...))) then
             return true
@@ -1807,7 +1939,7 @@ local function cosForeignArgs(...)
     return false
 end
 
-local function cosBaseOf(name)
+function cosBaseOf(name)
     local lib = Cosmetics.lib
     local cosmetic = lib and lib.Cosmetics and lib.Cosmetics[name]
     if cosmetic and cosmetic.Type == "Skin" and cosmetic.ItemName then
@@ -1816,7 +1948,7 @@ local function cosBaseOf(name)
     return name
 end
 
-local function cosModuleOf(name)
+function cosModuleOf(name)
     local cached = Cosmetics.moduleCache[name]
     if cached == nil then
         local classes = Cosmetics.classes
@@ -1827,7 +1959,7 @@ local function cosModuleOf(name)
     return cached or nil
 end
 
-local function cosHasModel(name)
+function cosHasModel(name)
     local cached = Cosmetics.modelCache[name]
     if cached == nil then
         local vm = Cosmetics.viewModels
@@ -1837,7 +1969,7 @@ local function cosHasModel(name)
     return cached
 end
 
-local function cosSkinClassFor(weapon, skin)
+function cosSkinClassFor(weapon, skin)
     local defaultModule = cosModuleOf(weapon)
     local skinModule = skin and cosModuleOf(skin.Name)
     if not (defaultModule and skinModule and cosHasModel(skin.Name)) then return end
@@ -1848,7 +1980,7 @@ local function cosSkinClassFor(weapon, skin)
     end
 end
 
-local function cosWantedSkin(weapon)
+function cosWantedSkin(weapon)
     local picks = Cosmetics.saved[weapon]
     local skin = picks and picks.Skin
     if not skin then return false end
@@ -1858,7 +1990,7 @@ local function cosWantedSkin(weapon)
     return false
 end
 
-local function cosInstallSwap(weapon)
+function cosInstallSwap(weapon)
     if Cosmetics.swaps[weapon] then return end
     local defaultModule = cosModuleOf(weapon)
     if not defaultModule then return end
@@ -1891,7 +2023,7 @@ local function cosInstallSwap(weapon)
     end
 end
 
-local function cosRebuildHeld(weapon)
+function cosRebuildHeld(weapon)
     if not Cosmetics.alive then return end
     if type(getgc) ~= "function" then return end
     local wanted = cosWantedSkin(weapon)
@@ -1925,7 +2057,7 @@ local function cosRebuildHeld(weapon)
     end
 end
 
-local function cosRefreshHeld(weapon, slot)
+function cosRefreshHeld(weapon, slot)
     if slot ~= "Wrap" and slot ~= "Charm" then return end
     if type(getgc) ~= "function" then return end
     local ok, gc = pcall(getgc, true)
@@ -1948,7 +2080,7 @@ local function cosRefreshHeld(weapon, slot)
     end
 end
 
-local function cosFlush()
+function cosFlush()
     pcall(function()
         if type(isfolder) ~= "function" or type(makefolder) ~= "function"
             or type(writefile) ~= "function" then return end
@@ -1959,7 +2091,7 @@ local function cosFlush()
     end)
 end
 
-local function cosFind(weapon)
+function cosFind(weapon)
     local list = cosGet("WeaponInventory")
     if not list then return end
     for _, w in pairs(list) do
@@ -1969,7 +2101,7 @@ local function cosFind(weapon)
     end
 end
 
-local function cosEquip(weapon, slot, name, extra)
+function cosEquip(weapon, slot, name, extra)
     local w = cosFind(weapon)
     if not w then return false end
     local entry
@@ -1988,9 +2120,9 @@ local function cosEquip(weapon, slot, name, extra)
     return true
 end
 
-local cosStop
+cosStop = nil
 
-local function cosApply()
+function cosApply()
     local lib = Cosmetics.lib
     local replicated = Cosmetics.replicated
     local vmClass = Cosmetics.vmClass
@@ -2177,7 +2309,7 @@ cosStop = function()
     env.RivalsCosmeticsCleanup = nil
 end
 
-local function cosTick()
+function cosTick()
     if not CFG.AllUnlock then
         if Cosmetics.alive or Cosmetics.modulesReady then
             pcall(cosStop)
@@ -2320,17 +2452,17 @@ local SkyAsset = {
     hidden = {},
 }
 
-local function skyExt()
+function skyExt()
     local ext = CFG.SkyFileExt or ".jpg"
     if string.sub(ext, 1, 1) ~= "." then ext = "." .. ext end
     return ext
 end
 
-local function skyLocalPath()
+function skyLocalPath()
     return SKY_LOCAL_BASE .. skyExt()
 end
 
-local function skyEnsureFolder()
+function skyEnsureFolder()
     pcall(function()
         if type(isfolder) ~= "function" or type(makefolder) ~= "function" then return end
         if not isfolder("Cryptic Hub") then makefolder("Cryptic Hub") end
@@ -2338,7 +2470,7 @@ local function skyEnsureFolder()
     end)
 end
 
-local function skyHttpGet(url)
+function skyHttpGet(url)
     if not url or url == "" then return nil end
     local ok, body = pcall(function() return game:HttpGet(url, true) end)
     if ok and type(body) == "string" and #body > 512
@@ -2359,7 +2491,7 @@ local function skyHttpGet(url)
     return nil
 end
 
-local function skyResolve(force)
+function skyResolve(force)
     local url = tostring(CFG.SkyImageUrl or "")
     url = string.gsub(url, "^%s*(.-)%s*$", "%1")
     if url == "" then return nil end
@@ -2386,7 +2518,7 @@ local function skyResolve(force)
     return url
 end
 
-local function skyGetOrCreate()
+function skyGetOrCreate()
     if SkyAsset.sky and SkyAsset.sky.Parent then return SkyAsset.sky end
     local lighting = game:GetService("Lighting")
     local sky = lighting:FindFirstChild(SKY_NAME)
@@ -2399,7 +2531,7 @@ local function skyGetOrCreate()
     return sky
 end
 
-local function skyDisableOthers()
+function skyDisableOthers()
     local lighting = game:GetService("Lighting")
     for _, c in ipairs(lighting:GetChildren()) do
         if c:IsA("Sky") and c.Name ~= SKY_NAME and SkyAsset.hidden[c] == nil then
@@ -2410,7 +2542,7 @@ local function skyDisableOthers()
     sharedEnv.RivalsCheatSkyHidden = SkyAsset.hidden
 end
 
-local function skyRestoreOthers()
+function skyRestoreOthers()
     for c, parent in pairs(SkyAsset.hidden) do
         pcall(function() if parent then c.Parent = parent end end)
         SkyAsset.hidden[c] = nil
@@ -2418,7 +2550,7 @@ local function skyRestoreOthers()
     sharedEnv.RivalsCheatSkyHidden = nil
 end
 
-local function updateUiImages()
+function updateUiImages()
     CFG.UIUseSkyImage = true
     local img = SkyAsset.asset or tostring(CFG.SkyImageUrl or "")
     panelBg.Image = img
@@ -2427,7 +2559,7 @@ local function updateUiImages()
     toggleImg.ImageTransparency = math.clamp(tonumber(CFG.UIButtonTransparency) or 0.25, 0, 1)
 end
 
-local function skyApply()
+function skyApply()
     if not SkyAsset.asset then return false end
     local sky = skyGetOrCreate()
     if not sky then return false end
@@ -2440,7 +2572,7 @@ local function skyApply()
     return true
 end
 
-local function skyTeardown()
+function skyTeardown()
     if SkyAsset.sky then
         pcall(function() SkyAsset.sky:Destroy() end)
         SkyAsset.sky = nil
@@ -2451,7 +2583,7 @@ local function skyTeardown()
     SkyAsset.applied = false
 end
 
-local function skyLoad(force)
+function skyLoad(force)
     if SkyAsset.loading then return end
     SkyAsset.loading = true
     SkyAsset.loadToken = SkyAsset.loadToken + 1
@@ -2468,7 +2600,7 @@ local function skyLoad(force)
     end)
 end
 
-local function skyReload(force)
+function skyReload(force)
     SkyAsset.loadToken = SkyAsset.loadToken + 1
     SkyAsset.loading = false
     SkyAsset.asset = nil
@@ -2477,7 +2609,7 @@ local function skyReload(force)
     skyLoad(force or true)
 end
 
-local function skyForceApply(force)
+function skyForceApply(force)
     CFG.SkyCustom = true
     CFG.UIUseSkyImage = true
     if SkyAsset.asset then
@@ -2501,15 +2633,15 @@ local Snd = {
     conn = nil,
 }
 
-local sndFlushPending
+sndFlushPending = nil
 
-local function sndKindUrl(kind)
+function sndKindUrl(kind)
     local url = (kind == "kill") and CFG.KillSoundUrl or CFG.HitSoundUrl
     url = string.gsub(tostring(url or ""), "^%s*(.-)%s*$", "%1")
     return url
 end
 
-local function sndKindExt(url)
+function sndKindExt(url)
     local clean = string.gsub(url, "[?#].*$", "")
     local e = string.match(clean, "%.([%a%d]+)$")
     e = string.lower(e or "mp3")
@@ -2517,11 +2649,11 @@ local function sndKindExt(url)
     return "." .. e
 end
 
-local function sndPath(kind)
+function sndPath(kind)
     return SND_DIR .. "/" .. kind .. sndKindExt(sndKindUrl(kind))
 end
 
-local function sndEnsureFolders()
+function sndEnsureFolders()
     pcall(function()
         if type(isfolder) ~= "function" or type(makefolder) ~= "function" then return end
         if not isfolder("Cryptic Hub") then makefolder("Cryptic Hub") end
@@ -2529,7 +2661,7 @@ local function sndEnsureFolders()
     end)
 end
 
-local function sndClassify(sound)
+function sndClassify(sound)
     local bits = { tostring(sound.Name or "") }
     pcall(function()
         if sound.Parent then bits[#bits + 1] = tostring(sound.Parent.Name or "") end
@@ -2546,7 +2678,7 @@ local function sndClassify(sound)
     return nil
 end
 
-local function sndApplyNow(sound, kind)
+function sndApplyNow(sound, kind)
     local asset = Snd.assets[kind]
     if not asset then return false end
     local ok = pcall(function()
@@ -2575,7 +2707,7 @@ sndFlushPending = function()
     Snd.pending = keep
 end
 
-local function sndEnsure(kind, force)
+function sndEnsure(kind, force)
     local url = sndKindUrl(kind)
     if url == "" then return nil end
     if Snd.loading[kind] then return Snd.assets[kind] end
@@ -2616,7 +2748,7 @@ local function sndEnsure(kind, force)
     return Snd.assets[kind]
 end
 
-local function sndReload(kind)
+function sndReload(kind)
     local kinds = kind and { kind } or { "hit", "kill" }
     for _, k in ipairs(kinds) do
         Snd.assets[k] = nil
@@ -2625,7 +2757,7 @@ local function sndReload(kind)
     end
 end
 
-local function sndHandle(sound)
+function sndHandle(sound)
     if not sound or not sound:IsA("Sound") then return end
     local kind = sndClassify(sound)
     if CFG.SoundDebug then
@@ -2639,7 +2771,7 @@ local function sndHandle(sound)
     sndEnsure(kind, false)
 end
 
-local function sndGetTarget()
+function sndGetTarget()
     if Snd.target and Snd.target.Parent then return Snd.target end
     local ok, t = pcall(function()
         local ps = LP:WaitForChild("PlayerScripts", 5)
@@ -2658,14 +2790,14 @@ local function sndGetTarget()
     return Snd.target
 end
 
-local function sndDetach()
+function sndDetach()
     if Snd.conn then
         pcall(function() Snd.conn:Disconnect() end)
         Snd.conn = nil
     end
 end
 
-local function sndAttach()
+function sndAttach()
     if Snd.conn then return true end
     local target = sndGetTarget()
     if not target then return false end
@@ -2693,7 +2825,7 @@ local function sndAttach()
 end
 
 -- ===== 上部ドラッグバー（長押しでUI移動） =====
-local dragBar = Instance.new("TextButton")
+dragBar = Instance.new("TextButton")
 dragBar.Name = "DragBar"
 dragBar.Position = UDim2.new(0, 8, 0, 4)
 dragBar.Size = UDim2.new(1, -16, 0, 26)
@@ -2706,11 +2838,11 @@ dragBar.Text = ""
 dragBar.ZIndex = 3
 dragBar.Parent = panel
 
-local dragBarCorner = Instance.new("UICorner")
+dragBarCorner = Instance.new("UICorner")
 dragBarCorner.CornerRadius = UDim.new(0, 6)
 dragBarCorner.Parent = dragBar
 
-local dragTitle = Instance.new("TextLabel")
+dragTitle = Instance.new("TextLabel")
 dragTitle.BackgroundTransparency = 1
 dragTitle.Position = UDim2.new(0, 8, 0, 0)
 dragTitle.Size = UDim2.new(1, -100, 1, 0)
@@ -2723,7 +2855,7 @@ dragTitle.Active = false
 dragTitle.ZIndex = 4
 dragTitle.Parent = dragBar
 
-local dragHint = Instance.new("TextLabel")
+dragHint = Instance.new("TextLabel")
 dragHint.BackgroundTransparency = 1
 dragHint.AnchorPoint = Vector2.new(1, 0)
 dragHint.Position = UDim2.new(1, -6, 0, 0)
@@ -2737,21 +2869,21 @@ dragHint.Active = false
 dragHint.ZIndex = 4
 dragHint.Parent = dragBar
 
-local dragInput = nil
-local dragLastPos = Vector2.new(0, 0)
-local dragStartInputPos = Vector2.new(0, 0)
-local dragStartPanelPos = Vector2.new(0, 0)
-local dragMode = false
-local dragHoldToken = 0
+dragInput = nil
+dragLastPos = Vector2.new(0, 0)
+dragStartInputPos = Vector2.new(0, 0)
+dragStartPanelPos = Vector2.new(0, 0)
+dragMode = false
+dragHoldToken = 0
 
-local function finishDrag()
+function finishDrag()
     dragMode = false
     dragInput = nil
     dragHoldToken = dragHoldToken + 1
     dragHint.Text = "長押しで移動"
 end
 
-local function applyDrag()
+function applyDrag()
     if not dragMode then return end
     local delta = dragLastPos - dragStartInputPos
     local cam = workspace.CurrentCamera
@@ -3216,6 +3348,8 @@ local function refreshGui()
     setRow("Fly", CFG.Fly)
     setRow("Noclip", CFG.Noclip)
     setRow("Underground", CFG.Underground)
+    setRow("Anti-UE UG", CFG.AntiUEUnderground)
+    setRow("Anti-UE Show Self", CFG.AntiUEShowSelf)
     setRow("Hide Orbit", CFG.Hide)
     setRow("Hide Face Tangent", CFG.HideFaceTangent)
     setRow("Skybox", true)
@@ -3266,9 +3400,24 @@ local function setUnderground(on)
     CFG.Underground = on
     if not on then
         stopUnderground()
+    elseif CFG.AntiUEUnderground then
+        CFG.AntiUEUnderground = false
+        aueStop()
     end
     refreshGui()
 end
+
+local function setAntiUE(on)
+    CFG.AntiUEUnderground = on
+    if not on then
+        aueStop()
+    elseif CFG.Underground then
+        CFG.Underground = false
+        stopUnderground()
+    end
+    refreshGui()
+end
+
 
 local function isRageFeatureOn()
     return CFG.RageBot == true or CFG.RageOrbit == true or CFG.RageBackstab == true
@@ -3754,6 +3903,19 @@ makeEditRow(chrPage, cho(), "Underground Depth",
     function(v) CFG.UndergroundDepth = v end,
     function(v) return math.max(v, 0) end)
 
+makeHeader(chrPage, cho(), "ANTI-UE RAGE UNDERGROUND（レイジ併用・Stepped同期）")
+makeRow(chrPage, cho(), "Anti-UE UG", function()
+    setAntiUE(not CFG.AntiUEUnderground)
+end)
+makeEditRow(chrPage, cho(), "Anti-UE Depth",
+    function() return CFG.AntiUEUndergroundDepth end,
+    function(v) CFG.AntiUEUndergroundDepth = v end,
+    function(v) return math.max(v, 0) end)
+makeRow(chrPage, cho(), "Anti-UE Show Self", function()
+    CFG.AntiUEShowSelf = not CFG.AntiUEShowSelf
+    refreshGui()
+end)
+
 makeHeader(chrPage, cho(), "HIDE ORBIT")
 makeRow(chrPage, cho(), "Hide Orbit", function()
     CFG.Hide = not CFG.Hide
@@ -3825,6 +3987,9 @@ makeKeyRow(kbPage, ko(), "Noclip",
 makeKeyRow(kbPage, ko(), "Underground",
     function() return CFG.ToggleUndergroundKey end,
     function(k) CFG.ToggleUndergroundKey = k end)
+makeKeyRow(kbPage, ko(), "Anti-UE UG",
+    function() return CFG.ToggleAntiUEKey end,
+    function(k) CFG.ToggleAntiUEKey = k end)
 makeKeyRow(kbPage, ko(), "Hide Orbit",
     function() return CFG.ToggleHideKey end,
     function(k) CFG.ToggleHideKey = k end)
@@ -3993,6 +4158,9 @@ function collectConfig()
         Noclip = CFG.Noclip,
         Underground = CFG.Underground,
         UndergroundDepth = CFG.UndergroundDepth,
+        AntiUEUnderground = CFG.AntiUEUnderground,
+        AntiUEUndergroundDepth = CFG.AntiUEUndergroundDepth,
+        AntiUEShowSelf = CFG.AntiUEShowSelf,
         RapidFire = CFG.RapidFire,
         RapidFireDelay = CFG.RapidFireDelay,
         FastMelee = CFG.FastMelee,
@@ -4044,6 +4212,7 @@ function collectConfig()
             ToggleFlyKey = CFG.ToggleFlyKey.Name,
             ToggleNoclipKey = CFG.ToggleNoclipKey.Name,
             ToggleUndergroundKey = CFG.ToggleUndergroundKey.Name,
+            ToggleAntiUEKey = CFG.ToggleAntiUEKey.Name,
             ToggleHideKey = CFG.ToggleHideKey.Name,
         },
     }
@@ -4141,6 +4310,9 @@ function applyConfig(data)
     CFG.Noclip = readBool("Noclip", CFG.Noclip)
     CFG.Underground = readBool("Underground", CFG.Underground)
     CFG.UndergroundDepth = readNum("UndergroundDepth", CFG.UndergroundDepth)
+    CFG.AntiUEUnderground = readBool("AntiUEUnderground", CFG.AntiUEUnderground)
+    CFG.AntiUEUndergroundDepth = math.max(readNum("AntiUEUndergroundDepth", CFG.AntiUEUndergroundDepth), 0)
+    CFG.AntiUEShowSelf = readBool("AntiUEShowSelf", CFG.AntiUEShowSelf)
 
     CFG.RapidFire = readBool("RapidFire", CFG.RapidFire)
     CFG.RapidFireDelay = readNum("RapidFireDelay", CFG.RapidFireDelay)
@@ -4224,6 +4396,7 @@ function applyConfig(data)
         CFG.ToggleFlyKey = applyKey("ToggleFlyKey", CFG.ToggleFlyKey)
         CFG.ToggleNoclipKey = applyKey("ToggleNoclipKey", CFG.ToggleNoclipKey)
         CFG.ToggleUndergroundKey = applyKey("ToggleUndergroundKey", CFG.ToggleUndergroundKey)
+        CFG.ToggleAntiUEKey = applyKey("ToggleAntiUEKey", CFG.ToggleAntiUEKey)
         CFG.ToggleHideKey = applyKey("ToggleHideKey", CFG.ToggleHideKey)
     end
 
@@ -4277,10 +4450,15 @@ loadConfig = function(silent)
     if CFG.Underground and isRageFeatureOn() then
         CFG.Underground = false
     end
+    if CFG.AntiUEUnderground and CFG.Underground then
+        CFG.Underground = false
+    end
 
     if not CFG.Fly then stopFly() end
     if not CFG.Noclip then restoreNoclip() end
     if not CFG.Underground then stopUnderground() end
+    if not CFG.AntiUEUnderground then aueStop() end
+
 
     refreshConfigFields()
 
@@ -4529,6 +4707,8 @@ UIS.InputBegan:Connect(function(input, gp)
         setNoclip(not CFG.Noclip)
     elseif k == CFG.ToggleUndergroundKey then
         setUnderground(not CFG.Underground)
+    elseif k == CFG.ToggleAntiUEKey then
+        setAntiUE(not CFG.AntiUEUnderground)
     elseif k == Enum.KeyCode.F4 then
         panel.Visible = not panel.Visible
         syncToggleText()

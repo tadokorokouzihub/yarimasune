@@ -1,8 +1,11 @@
---[[ RIVALS (Roblox) チートスクリプト v5.7 + カスタムSkybox / UI画像
-     追加 : カスタムSkybox（raw画像1枚を6面すべてに貼る）＋同画像をUIパネル背景・UIボタン背景に共用
-            画像URLは CFG.SkyImageUrl（拡張子なしJPEGでもOK：保存時に .jpg を付けて getcustomasset）
-            Misc タブ : Skybox [ON/OFF] / Sky Image URL / Reload Skybox [再取得] /
-                        UI Image (Sky) / UI Bg Transparency / UI Btn Transparency
+--[[ 田所hub（RIVALS Roblox スクリプト v6.0）
+     - 表示名/ログ/GUI名を「田所hub」に統一
+     - Skybox（6面）＋UIパネル背景＋UIボタン背景は強制適用（OFFにならない）
+     - Kill/Hit サウンドを raw URL から取得して差し替え（他音は触らない）
+     - Misc: Skybox[常時ON] / Sky Image URL / Reload Skybox / UI Image[常時ON] /
+             UI Bg Transparency / UI Btn Transparency /
+             Sound Hook / Hit Sound URL / Kill Sound URL / Reload Sounds /
+             Sound Volume / Sound Debug
 ]]--
 
 local Players    = game:GetService("Players")
@@ -13,45 +16,46 @@ local VIM        = game:GetService("VirtualInputManager")
 local LP = Players.LocalPlayer
 
 local RIVALS_GAME_ID = 6035872082
+local BRAND_NAME     = "田所hub"
 local CONFIG_FOLDER  = "Cryptic Hub"
 local CONFIG_FILE    = CONFIG_FOLDER .. "/Rivals Config.json"
 
 local CFG = {
-    -- エイムアシスト（検知範囲は無限）
+    -- エイムアシスト
     Aimbot           = false,
-    AimKey           = Enum.KeyCode.E,          -- 押している間だけ吸い付く (PC)
-    ToggleAimKey     = Enum.KeyCode.RightShift, -- エイム自体のON/OFF
-    FOV              = math.huge,               -- 画面中心から捕捉する半径(px) ※無限
-    Smooth           = 1,                    -- 0.05=ぬるぬる / 1=即スナップ
-    AimTurnBody      = false,                 -- エイム/レイジ中に体もターゲット方向へ向ける
-    MaxDistance      = math.huge,               -- 捕捉距離 ※無限
+    AimKey           = Enum.KeyCode.E,
+    ToggleAimKey     = Enum.KeyCode.RightShift,
+    FOV              = math.huge,
+    Smooth           = 1,
+    AimTurnBody      = false,
+    MaxDistance      = math.huge,
 
-    -- Silent Aim（CollectionService の Entity を走査して弾を吸わせる：敵のみ）
+    -- Silent Aim
     SilentAim          = false,
     ToggleSilentAimKey = Enum.KeyCode.X,
-    SilentAimFOV       = 900,      -- 画面中心から捕捉する半径(px) 10〜900
-    SilentAimHitPart   = "Head",   -- Head / HumanoidRootPart / UpperTorso / Torso
-    SilentAimShowFOV   = true,     -- FOV サークルを描画する
+    SilentAimFOV       = 900,
+    SilentAimHitPart   = "Head",
+    SilentAimShowFOV   = true,
 
-    -- レイジボット（検知範囲は無限）
+    -- レイジボット
     RageBot          = false,
     ToggleRageKey    = Enum.KeyCode.F3,
-    RageFOV          = math.huge,               -- 画面中心から捕捉する半径(px) ※無限
-    RageMaxDistance  = math.huge,               -- 捕捉距離 ※無限
+    RageFOV          = math.huge,
+    RageMaxDistance  = math.huge,
 
-    -- レイジボット周回（相手の真下を中心に相手を見ながら回る）
+    -- レイジボット周回
     RageOrbit        = false,
-    RageOrbitRadius  = 2,      -- 周回半径(studs) ※小さいほど相手に近い
-    RageOrbitSpeed   = 99999,   -- 周回速度(度/秒) ※1080=1秒に3回転。マイナスで逆回転
-    RageOrbitYOffset = -7,   -- 高さ補正(studs)。マイナスで相手の足元寄りを周回
+    RageOrbitRadius  = 2,
+    RageOrbitSpeed   = 99999,
+    RageOrbitYOffset = -7,
 
-    -- Backstabレイジ（相手の真後ろに常に位置取り。RageOrbitより優先）
+    -- Backstabレイジ
     RageBackstab        = false,
     ToggleBackstabKey   = Enum.KeyCode.F5,
-    RageBackstabDist    = 2,    -- 相手の背後に取る距離(studs)
-    RageBackstabYOffset = 2,    -- 高さ補正(studs)
+    RageBackstabDist    = 2,
+    RageBackstabYOffset = 2,
 
-    -- ハイド（マップ中心を円に高速旋回）
+    -- ハイド
     Hide             = false,
     ToggleHideKey    = Enum.KeyCode.H,
     HideCenter       = Vector3.new(0, 0, 0),
@@ -59,62 +63,72 @@ local CFG = {
     HideSpeed        = 99999,
     HideFaceTangent  = true,
 
-    -- Fly（キャラクター浮遊：WASD + Space/LeftCtrl）
+    -- Fly
     Fly              = false,
     ToggleFlyKey     = Enum.KeyCode.F11,
-    FlySpeed         = 80,     -- 移動速度(studs/s)
+    FlySpeed         = 80,
 
-    -- Noclip（当たり判定を無効化して壁・床をすり抜ける）
+    -- Noclip
     Noclip           = false,
     ToggleNoclipKey  = Enum.KeyCode.F12,
 
-    -- Underground（今いる場所の真下へ移動）
+    -- Underground
     Underground          = false,
     ToggleUndergroundKey = Enum.KeyCode.U,
-    UndergroundDepth     = 7,     -- 今いる場所から真下に何stud下がるか
+    UndergroundDepth     = 7,
 
-    -- Rapid Fire（ガン連射）
+    -- Rapid Fire
     RapidFire        = false,
     ToggleRapidKey   = Enum.KeyCode.F6,
-    RapidFireDelay   = 0.05,   -- 連打間隔(秒) 小さいほど速い
+    RapidFireDelay   = 0.05,
 
-    -- Fast Melee（近接高速振り）
+    -- Fast Melee
     FastMelee        = false,
     ToggleMeleeKey   = Enum.KeyCode.F7,
-    FastMeleeDelay   = 0.05,   -- 連打間隔(秒) 小さいほど速い
+    FastMeleeDelay   = 0.05,
 
-    -- Remote Rage（RIVALS内部モジュールを直接叩いてリモート射撃）
+    -- Remote Rage
     RemoteRage                = false,
     ToggleRemoteKey           = Enum.KeyCode.F8,
-    RemoteRageFireRate        = 0.0005,      -- 送信間隔(秒)
-    RemoteRageMoveInterval    = 0.01,        -- 移動(敵の位置/ボイド)の更新間隔(秒)
-    RemoteRageVoidRange       = 100000000,   -- 敵がいないときのランダム座標の範囲(0〜1億)
-    RemoteRagePlace           = "Overlap",   -- 移動先: "Overlap"=重なる / "Below"=真下 / "Behind"=後ろ / "Above"=真上
-    RemoteRageBelowOffset     = 5,           -- 真下: 敵の何stud下へ移動するか
-    RemoteRageAboveOffset     = 5,           -- 真上: 敵の何stud上へ移動するか
-    RemoteRageBehindOffset    = 4,           -- 後ろ: 敵の何stud後ろへ移動するか
-    RemoteRageSlots           = { "Melee" }, -- 武器スロット配列。1番目（Weapon 1）をUIで Primary / Secondary / Melee から切替
+    RemoteRageFireRate        = 0.0005,
+    RemoteRageMoveInterval    = 0.01,
+    RemoteRageVoidRange       = 100000000,
+    RemoteRagePlace           = "Overlap",
+    RemoteRageBelowOffset     = 5,
+    RemoteRageAboveOffset     = 5,
+    RemoteRageBehindOffset    = 4,
+    RemoteRageSlots           = { "Melee" },
 
-    -- Void Hide（ONのとき、敵がいないときのボイド(ランダム座標)テレポートをしない）
+    -- Void Hide
     VoidHide                  = false,
     ToggleVoidHideKey         = Enum.KeyCode.V,
 
-    -- Infinite Double Jump（アイテムの MaxDoubleJumps を書き換えて二段ジャンプ無限化）
+    -- Infinite Double Jump
     InfDoubleJump       = false,
     ToggleDoubleJumpKey = Enum.KeyCode.F9,
     MaxDoubleJumps      = 1000000,
 
-    -- All Unlock（コスメティック全解放）
+    -- All Unlock
     AllUnlock           = false,
     ToggleAllUnlockKey  = Enum.KeyCode.F10,
 
-    -- カスタムSkybox（raw画像1枚を6面すべてに貼る＋UI背景/UIボタン共用）
-    SkyCustom                = false,
+    -- カスタムSkybox / UI画像（強制ON）
+    SkyCustom                = true,
+    ForceSkyUI               = true,
     SkyImageUrl              = "https://raw.githubusercontent.com/tadokorokouzihub/yarimasune/refs/heads/main/yaju-senpai",
     SkyFileExt               = ".jpg",
     UIUseSkyImage            = true,
     UIBackgroundTransparency = 0.55,
     UIButtonTransparency     = 0.25,
+
+    -- カスタム Kill/Hit サウンド（raw URL）
+    CustomSounds       = true,
+    HitSoundUrl        = "https://raw.githubusercontent.com/tadokorokouzihub/yarimasune/refs/heads/main/hit",
+    KillSoundUrl       = "https://raw.githubusercontent.com/tadokorokouzihub/yarimasune/refs/heads/main/kill",
+    SoundVolume        = 1,
+    SoundDebug         = false,
+    HitSoundKeywords   = { "hit", "hitmarker", "hitmark", "impact", "flesh", "damage" },
+    KillSoundKeywords  = { "kill", "elim", "death", "dying", "killsound" },
 
     -- ESP
     ESP              = false,
@@ -135,16 +149,23 @@ for _, d in ipairs(workspace:GetDescendants()) do
     if d.Name == "RC_ESP" then d:Destroy() end
 end
 pcall(function()
-    local cg = game:GetService("CoreGui"):FindFirstChild("RivalsCheatGui")
-    if cg then cg:Destroy() end
+    local cg = game:GetService("CoreGui")
+    for _, nm in ipairs({ "RivalsCheatGui", "TadokoroHubGui" }) do
+        local g = cg:FindFirstChild(nm)
+        if g then g:Destroy() end
+    end
 end)
 pcall(function()
     local pg = LP:FindFirstChild("PlayerGui")
-    local g = pg and pg:FindFirstChild("RivalsCheatGui")
-    if g then g:Destroy() end
+    if pg then
+        for _, nm in ipairs({ "RivalsCheatGui", "TadokoroHubGui" }) do
+            local g = pg:FindFirstChild(nm)
+            if g then g:Destroy() end
+        end
+    end
 end)
 
--- Fly / Noclip の前回状態を復元（再実行時）
+-- Fly / Noclip の前回状態を復元
 local sharedEnv = (type(shared) == "table") and shared or _G
 pcall(function()
     local prev = sharedEnv.RivalsCheatFlyState
@@ -164,7 +185,7 @@ pcall(function()
     sharedEnv.RivalsCheatNoclipState = nil
 end)
 
--- カスタムSkybox の後始末（再実行時）
+-- カスタムSkybox の後始末
 pcall(function()
     local hidden = sharedEnv.RivalsCheatSkyHidden
     if type(hidden) == "table" then
@@ -188,7 +209,7 @@ pcall(function()
     djShared[DJ_SHARED_KEY] = nil
 end)
 
--- All Unlock の前回フックを後始末（再実行時）
+-- All Unlock の前回フックを後始末
 pcall(function()
     local env = (type(getgenv) == "function") and getgenv() or _G
     if type(env.RivalsCosmeticsCleanup) == "function" then
@@ -196,7 +217,7 @@ pcall(function()
     end
 end)
 
--- Silent Aim の前回フックを後始末（再実行時）
+-- Silent Aim の前回フックを後始末
 pcall(function()
     local env = (type(getgenv) == "function") and getgenv() or _G
     if type(env.RivalsSilentAimCleanup) == "function" then
@@ -266,7 +287,6 @@ local function getMyTeamId()
     return chid_to_id(LP:GetAttribute("TeamID"))
 end
 
--- 自分と同じ Environment にいて、TeamID が違うプレイヤーを敵と判定（自動味方判定）
 local function isEnemy(plr)
     if not plr or plr == LP then return false end
     if not if_player_is_on_round_or_another(LP) then return false end
@@ -275,7 +295,6 @@ local function isEnemy(plr)
     return chid_to_id(plr:GetAttribute("TeamID")) ~= getMyTeamId()
 end
 
--- 自分と同じ Environment にいて、TeamID が同じプレイヤーを味方と判定
 local function isAlly(plr)
     if not plr or plr == LP then return false end
     if not if_player_is_on_round_or_another(LP) then return false end
@@ -284,7 +303,6 @@ local function isAlly(plr)
     return chid_to_id(plr:GetAttribute("TeamID")) == getMyTeamId()
 end
 
--- 味方・敵の一覧（UI 表示用）
 local function getAutoTeamLists()
     if not if_player_is_on_round_or_another(LP) then
         return {}, {}
@@ -292,13 +310,11 @@ local function getAutoTeamLists()
     local envId = getMyEnvironmentId()
     local teamId = getMyTeamId()
     local allies, enemies = {}, {}
-    -- only_enemy(env, myTeamId) は TeamID が自分と同じ = 味方
     for _, entry in ipairs(get_every_player_in_Environment_but_only_enemy(envId, teamId)) do
         if entry.player ~= LP then
             table.insert(allies, entry.player)
         end
     end
-    -- without_thisteam(env, myTeamId) は TeamID が自分と違う = 敵
     for _, entry in ipairs(get_every_player_in_Environment_but_without_thisteam(envId, teamId)) do
         if entry.player ~= LP then
             table.insert(enemies, entry.player)
@@ -354,7 +370,7 @@ local function updateESP()
     end
 end
 
--- ===== ターゲット探索（エイム/レイジ共用） =====
+-- ===== ターゲット探索 =====
 local function findTargetInfo(cam, fov, maxDist)
     if not cam then return nil end
     local vp = cam.ViewportSize
@@ -392,10 +408,10 @@ local function findTarget(cam, fov, maxDist)
 end
 
 -- ===== レイジボット状態 =====
-local rageInfo = nil          -- {plr, char, root, head} ロック中のターゲット
-local rageOrbitAngle = nil    -- 現在の周回角度(rad)
-local rageOrbitPlr = nil      -- 周回対象のプレイヤー（変更検知用）
-local rageOrbitDir = 1        -- 周回方向 (+1 / -1)
+local rageInfo = nil
+local rageOrbitAngle = nil
+local rageOrbitPlr = nil
+local rageOrbitDir = 1
 
 local function resetRageOrbit()
     rageOrbitAngle = nil
@@ -403,7 +419,6 @@ local function resetRageOrbit()
     rageOrbitDir = 1
 end
 
--- ===== 体の向きをヨー回転でターゲット方向へ =====
 local function turnBodyTo(dir)
     local char = LP.Character
     if not char then return end
@@ -416,8 +431,7 @@ local function turnBodyTo(dir)
     root.CFrame = CFrame.lookAt(root.Position, root.Position + flat.Unit)
 end
 
--- ===== エイム + レイジボット（カメラ更新の直後に実行） =====
-local aimHeld = false   -- スマホのAIMボタン押下中フラグ
+local aimHeld = false
 
 RunService:BindToRenderStep("RivalsCheatAim", Enum.RenderPriority.Camera.Value + 1, function(dt)
     local cam = workspace.CurrentCamera
@@ -425,7 +439,6 @@ RunService:BindToRenderStep("RivalsCheatAim", Enum.RenderPriority.Camera.Value +
 
     local aimed = false
 
-    -- レイジボット：ターゲットをロックして即スナップ
     local rageTarget = nil
     if CFG.RageBot then
         local locked = nil
@@ -450,7 +463,6 @@ RunService:BindToRenderStep("RivalsCheatAim", Enum.RenderPriority.Camera.Value +
         resetRageOrbit()
     end
 
-    -- エイムアシスト（PC: Eキー / スマホ: AIMボタン押下中、レイジがターゲットを持っていないとき）
     if CFG.Aimbot and not rageTarget and (aimHeld or UIS:IsKeyDown(CFG.AimKey)) then
         local part = findTarget(cam, CFG.FOV, CFG.MaxDistance)
         if part then
@@ -460,13 +472,12 @@ RunService:BindToRenderStep("RivalsCheatAim", Enum.RenderPriority.Camera.Value +
         end
     end
 
-    -- カメラの向きに合わせて体も回す（水平方向のみ）※エイム/レイジ共通
     if aimed and CFG.AimTurnBody then
         turnBodyTo(cam.CFrame.LookVector)
     end
 end)
 
--- ===== レイジボット移動：Backstab（相手の真後ろ固定） / 周回（相手の真下を中心に高速で回る） =====
+-- ===== レイジ移動 =====
 local function rageOrbitStep(dt)
     if not CFG.RageBot or CFG.Hide or CFG.Fly then return end
     if not CFG.RageOrbit and not CFG.RageBackstab then return end
@@ -484,7 +495,6 @@ local function rageOrbitStep(dt)
     local enemyPos = root.Position
     local look = head and head.Position or enemyPos
 
-    -- Backstab：相手が向いている方向の真反対（真後ろ）に毎フレーム固定
     if CFG.RageBackstab then
         local lv = root.CFrame.LookVector
         local flat = Vector3.new(lv.X, 0, lv.Z)
@@ -544,7 +554,7 @@ end
 
 RunService:BindToRenderStep("RivalsCheatRageOrbit", Enum.RenderPriority.Camera.Value - 1, rageOrbitStep)
 
--- ===== ハイド：マップ中心を円に高速旋回 =====
+-- ===== ハイド =====
 local orbitAngle = nil
 local hideY = nil
 
@@ -588,7 +598,7 @@ end
 
 RunService:BindToRenderStep("RivalsCheatHide", Enum.RenderPriority.Character.Value + 1, hideStep)
 
--- ===== Fly（キャラクター浮遊：WASD + Space/LeftCtrl） =====
+-- ===== Fly =====
 local Fly = {
     active = false,
     char = nil,
@@ -666,7 +676,6 @@ local function flyStep(dt)
         move = move - Vector3.new(0, 1, 0)
     end
 
-    -- スマホ：バーチャルサムスティックの入力をカメラ基準で反映（上下はカメラの向きに追従）
     if move.Magnitude < 0.001 and UIS.TouchEnabled then
         local controls = getFlyControls()
         if controls then
@@ -695,7 +704,7 @@ end
 
 RunService:BindToRenderStep("RivalsCheatFly", Enum.RenderPriority.Character.Value + 2, flyStep)
 
--- ===== Noclip（キャラクターの当たり判定を無効化） =====
+-- ===== Noclip =====
 local Noclip = {
     char = nil,
     saved = {},
@@ -741,7 +750,7 @@ end
 
 RunService.Heartbeat:Connect(stepNoclip)
 
--- ===== Underground（今いる場所の真下へ移動） =====
+-- ===== Underground =====
 local UNDERGROUND_RESTORE = "RivalsCheatUndergroundRestore"
 
 local Underground = {
@@ -815,7 +824,7 @@ end)
 
 RunService.Heartbeat:Connect(updateESP)
 
--- ===== Rapid Fire / Fast Melee（RIVALS ItemLibrary パッチ） =====
+-- ===== Rapid Fire / Fast Melee =====
 local GUN_EXCEPTIONS = {
     Sniper   = false,
     Crossbow = true,
@@ -901,11 +910,10 @@ local function applyItemPatch()
 
     if touched and not itemPatchPrinted then
         itemPatchPrinted = true
-        print("RIVALS ItemLibrary patched (Rapid Fire / Fast Melee)")
+        print(BRAND_NAME .. ": ItemLibrary patched (Rapid Fire / Fast Melee)")
     end
 end
 
--- ===== Rapid Fire / Fast Melee の連打トリガー =====
 local MELEE_KEYWORDS = {
     "bat", "knife", "sword", "scythe", "hammer", "axe", "karambit", "fist",
     "punch", "dagger", "blade", "wrench", "pan", "spear", "katana", "mace",
@@ -990,7 +998,7 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
--- ===== Remote Rage（RIVALS 内部モジュール直叩き：リモート射撃 v2） =====
+-- ===== Remote Rage =====
 local Remote = {
     ready = false,
     repS = nil,
@@ -1325,7 +1333,7 @@ Players.PlayerRemoving:Connect(function(plr)
     Remote.deflecting[plr] = nil
 end)
 
--- ===== Silent Aim（CollectionService "Entity" タグ + GetEntitiesFromRaycast / UseItem.FireServer フック） =====
+-- ===== Silent Aim =====
 local SILENT_TOKEN = {}
 local silentEnv = (type(getgenv) == "function") and getgenv() or _G
 pcall(function()
@@ -1688,7 +1696,7 @@ local function refreshInfiniteDoubleJumps()
     return true
 end
 
--- ===== All Unlock（コスメティック全解放） =====
+-- ===== All Unlock =====
 local COS_FOLDER = "Cryptic Hub"
 local COS_FILE = COS_FOLDER .. "/Rivals Cosmetics.json"
 
@@ -2036,7 +2044,6 @@ local function cosApply()
         end
     end
 
-    -- ReplicatedClass.Get フック
     local oldGet = rawget(replicated, "Get") or replicated.Get
     Cosmetics.oldGet = oldGet
     if oldGet then
@@ -2056,7 +2063,6 @@ local function cosApply()
         end
     end
 
-    -- ClientViewModel.Get フック
     local oldVmGet = rawget(vmClass, "Get")
     Cosmetics.oldVmGet = oldVmGet
     vmClass.Get = function(self, key)
@@ -2079,7 +2085,6 @@ local function cosApply()
         return (oldVmGet or oldGet or replicated.Get)(self, key)
     end
 
-    -- EquipCosmetic の FireServer を横取り
     local env = cosEnv()
     env.RivalsEquipHandler = function(self, ...)
         if not Cosmetics.alive or self ~= equipRemote then return false end
@@ -2194,7 +2199,7 @@ end
 local IS_TOUCH = UIS.TouchEnabled
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "RivalsCheatGui"
+gui.Name = "TadokoroHubGui"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = false
 local ok = pcall(function() gui.Parent = game:GetService("CoreGui") end)
@@ -2300,7 +2305,7 @@ local panelBgCorner = Instance.new("UICorner")
 panelBgCorner.CornerRadius = UDim.new(0, 10)
 panelBgCorner.Parent = panelBg
 
--- ===== カスタムSkybox / UI画像（単一raw画像を6面＋UIで共用） =====
+-- ===== 強制適用 Skybox / UI画像（単一raw画像を6面＋UIで共用） =====
 local SKY_NAME = "RivalsCheatSky"
 local SKY_DIR  = "Cryptic Hub/Skybox"
 local SKY_LOCAL_BASE = SKY_DIR .. "/yaju-senpai"
@@ -2378,7 +2383,6 @@ local function skyResolve(force)
             end
         end
     end
-    -- getcustomasset が無い環境は raw URL を直接渡す
     return url
 end
 
@@ -2415,10 +2419,8 @@ local function skyRestoreOthers()
 end
 
 local function updateUiImages()
-    local img = ""
-    if CFG.UIUseSkyImage then
-        img = SkyAsset.asset or tostring(CFG.SkyImageUrl or "")
-    end
+    CFG.UIUseSkyImage = true
+    local img = SkyAsset.asset or tostring(CFG.SkyImageUrl or "")
     panelBg.Image = img
     toggleImg.Image = img
     panelBg.ImageTransparency = math.clamp(tonumber(CFG.UIBackgroundTransparency) or 0.55, 0, 1)
@@ -2460,7 +2462,7 @@ local function skyLoad(force)
         SkyAsset.loading = false
         if asset then
             SkyAsset.asset = asset
-            if CFG.SkyCustom then skyApply() end
+            skyApply()
         end
         updateUiImages()
     end)
@@ -2472,20 +2474,223 @@ local function skyReload(force)
     SkyAsset.asset = nil
     SkyAsset.applied = false
     updateUiImages()
-    if CFG.SkyCustom then
-        skyLoad(force)
-    end
+    skyLoad(force or true)
 end
 
-local function skyEnable()
+local function skyForceApply(force)
+    CFG.SkyCustom = true
+    CFG.UIUseSkyImage = true
     if SkyAsset.asset then
         skyApply()
     else
-        skyLoad(false)
+        skyLoad(force or false)
     end
+    updateUiImages()
 end
 
 updateUiImages()
+
+-- ===== カスタム Kill/Hit サウンド（raw URL → Sound差し替え） =====
+local SND_DIR = "Cryptic Hub/Sounds"
+
+local Snd = {
+    assets = {},
+    loading = {},
+    pending = {},
+    target = nil,
+    conn = nil,
+}
+
+local sndFlushPending
+
+local function sndKindUrl(kind)
+    local url = (kind == "kill") and CFG.KillSoundUrl or CFG.HitSoundUrl
+    url = string.gsub(tostring(url or ""), "^%s*(.-)%s*$", "%1")
+    return url
+end
+
+local function sndKindExt(url)
+    local clean = string.gsub(url, "[?#].*$", "")
+    local e = string.match(clean, "%.([%a%d]+)$")
+    e = string.lower(e or "mp3")
+    if e ~= "mp3" and e ~= "ogg" and e ~= "wav" then e = "mp3" end
+    return "." .. e
+end
+
+local function sndPath(kind)
+    return SND_DIR .. "/" .. kind .. sndKindExt(sndKindUrl(kind))
+end
+
+local function sndEnsureFolders()
+    pcall(function()
+        if type(isfolder) ~= "function" or type(makefolder) ~= "function" then return end
+        if not isfolder("Cryptic Hub") then makefolder("Cryptic Hub") end
+        if not isfolder(SND_DIR) then makefolder(SND_DIR) end
+    end)
+end
+
+local function sndClassify(sound)
+    local bits = { tostring(sound.Name or "") }
+    pcall(function()
+        if sound.Parent then bits[#bits + 1] = tostring(sound.Parent.Name or "") end
+    end)
+    bits[#bits + 1] = tostring(sound.SoundId or "")
+    local text = string.lower(table.concat(bits, " "))
+
+    for _, kw in ipairs(CFG.KillSoundKeywords or {}) do
+        if kw ~= "" and string.find(text, string.lower(kw), 1, true) then return "kill" end
+    end
+    for _, kw in ipairs(CFG.HitSoundKeywords or {}) do
+        if kw ~= "" and string.find(text, string.lower(kw), 1, true) then return "hit" end
+    end
+    return nil
+end
+
+local function sndApplyNow(sound, kind)
+    local asset = Snd.assets[kind]
+    if not asset then return false end
+    local ok = pcall(function()
+        sound.SoundId = asset
+        sound.Pitch = 1
+        sound.Volume = math.clamp(tonumber(CFG.SoundVolume) or 1, 0, 10)
+    end)
+    return ok
+end
+
+sndFlushPending = function()
+    if #Snd.pending == 0 then return end
+    local keep = {}
+    for _, item in ipairs(Snd.pending) do
+        local s = item.sound
+        local alive = false
+        pcall(function() alive = s ~= nil and s.Parent ~= nil end)
+        if alive then
+            if Snd.assets[item.kind] then
+                sndApplyNow(s, item.kind)
+            else
+                table.insert(keep, item)
+            end
+        end
+    end
+    Snd.pending = keep
+end
+
+local function sndEnsure(kind, force)
+    local url = sndKindUrl(kind)
+    if url == "" then return nil end
+    if Snd.loading[kind] then return Snd.assets[kind] end
+    if not force and Snd.assets[kind] then return Snd.assets[kind] end
+    Snd.loading[kind] = true
+
+    task.spawn(function()
+        local path = sndPath(kind)
+        local canFile = type(isfile) == "function" and type(writefile) == "function"
+        local asset = nil
+
+        if canFile then
+            local exists = false
+            pcall(function() exists = isfile(path) end)
+            if force or not exists then
+                local body = skyHttpGet(url)
+                if body then
+                    sndEnsureFolders()
+                    pcall(writefile, path, body)
+                    exists = true
+                end
+            end
+            if exists and type(getcustomasset) == "function" then
+                local okA, res = pcall(getcustomasset, path)
+                if okA and type(res) == "string" and res ~= "" then
+                    asset = res
+                end
+            end
+        end
+
+        if not asset then asset = url end
+
+        Snd.loading[kind] = false
+        Snd.assets[kind] = asset
+        sndFlushPending()
+    end)
+
+    return Snd.assets[kind]
+end
+
+local function sndReload(kind)
+    local kinds = kind and { kind } or { "hit", "kill" }
+    for _, k in ipairs(kinds) do
+        Snd.assets[k] = nil
+        Snd.loading[k] = false
+        sndEnsure(k, true)
+    end
+end
+
+local function sndHandle(sound)
+    if not sound or not sound:IsA("Sound") then return end
+    local kind = sndClassify(sound)
+    if CFG.SoundDebug then
+        print("[" .. BRAND_NAME .. " Sound] " .. tostring(kind or "skip")
+            .. " | " .. tostring(sound.Name) .. " | " .. tostring(sound.SoundId))
+    end
+    if not kind then return end
+    if not CFG.CustomSounds then return end
+    if sndApplyNow(sound, kind) then return end
+    table.insert(Snd.pending, { sound = sound, kind = kind })
+    sndEnsure(kind, false)
+end
+
+local function sndGetTarget()
+    if Snd.target and Snd.target.Parent then return Snd.target end
+    local ok, t = pcall(function()
+        local ps = LP:WaitForChild("PlayerScripts", 5)
+        if not ps then return nil end
+        local mods = ps:WaitForChild("Modules", 5)
+        if not mods then return nil end
+        local crc = mods:WaitForChild("ClientReplicatedClasses", 5)
+        if not crc then return nil end
+        local cf = crc:WaitForChild("ClientFighter", 5)
+        if not cf then return nil end
+        local ci = cf:WaitForChild("ClientItem", 5)
+        if not ci then return nil end
+        return ci:WaitForChild("ClientViewModel", 5)
+    end)
+    if ok and t then Snd.target = t end
+    return Snd.target
+end
+
+local function sndDetach()
+    if Snd.conn then
+        pcall(function() Snd.conn:Disconnect() end)
+        Snd.conn = nil
+    end
+end
+
+local function sndAttach()
+    if Snd.conn then return true end
+    local target = sndGetTarget()
+    if not target then return false end
+
+    pcall(function()
+        for _, d in ipairs(target:GetDescendants()) do
+            if d:IsA("Sound") then sndHandle(d) end
+        end
+    end)
+
+    Snd.conn = target.ChildAdded:Connect(function(v)
+        if v:IsA("Sound") then
+            sndHandle(v)
+        elseif v:IsA("Instance") then
+            task.defer(function()
+                pcall(function()
+                    for _, d in ipairs(v:GetDescendants()) do
+                        if d:IsA("Sound") then sndHandle(d) end
+                    end
+                end)
+            end)
+        end
+    end)
+    return true
+end
 
 -- ===== 上部ドラッグバー（長押しでUI移動） =====
 local dragBar = Instance.new("TextButton")
@@ -2513,7 +2718,7 @@ dragTitle.Font = Enum.Font.GothamBold
 dragTitle.TextSize = 14
 dragTitle.TextXAlignment = Enum.TextXAlignment.Left
 dragTitle.TextColor3 = COL_TEXT
-dragTitle.Text = "RIVALS Cheat"
+dragTitle.Text = BRAND_NAME
 dragTitle.Active = false
 dragTitle.ZIndex = 4
 dragTitle.Parent = dragBar
@@ -3013,8 +3218,10 @@ local function refreshGui()
     setRow("Underground", CFG.Underground)
     setRow("Hide Orbit", CFG.Hide)
     setRow("Hide Face Tangent", CFG.HideFaceTangent)
-    setRow("Skybox", CFG.SkyCustom)
-    setRow("UI Image (Sky)", CFG.UIUseSkyImage)
+    setRow("Skybox", true)
+    setRow("UI Image (Sky)", true)
+    setRow("Sound Hook", CFG.CustomSounds)
+    setRow("Sound Debug", CFG.SoundDebug)
     markConfigDirty()
 end
 
@@ -3074,7 +3281,7 @@ local function syncUndergroundWithRage()
     end
 end
 
--- ===== Combat ページ（Aim / Silent Aim / 自動味方判定） =====
+-- ===== Combat ページ =====
 local combatPage = pages["Combat"]
 local co = newCounter()
 
@@ -3158,7 +3365,7 @@ teamSummary.TextColor3 = COL_OFF
 teamSummary.Text = "ラウンド外"
 teamSummary.Parent = combatPage
 
--- ===== Rage ページ（レイジ＋Remote Rage） =====
+-- ===== Rage ページ =====
 local ragePage = pages["Rage"]
 local ro = newCounter()
 
@@ -3220,7 +3427,7 @@ end)
 
 local SLOT_OPTIONS = { "Primary", "Secondary", "Melee" }
 
-local function refreshWeaponSlotRow()
+function refreshWeaponSlotRow()
     local lbl = rowLabels["Weapon 1"]
     if not lbl then return end
     local cur = (CFG.RemoteRageSlots and CFG.RemoteRageSlots[1]) or "Melee"
@@ -3248,15 +3455,15 @@ end)
 
 refreshWeaponSlotRow()
 
-local REMOTE_PLACE_OPTIONS = { "Overlap", "Below", "Behind", "Above" }
-local REMOTE_PLACE_LABELS = {
+REMOTE_PLACE_OPTIONS = { "Overlap", "Below", "Behind", "Above" }
+REMOTE_PLACE_LABELS = {
     Overlap = "重なる",
     Below   = "真下",
     Behind  = "後ろ",
     Above   = "真上",
 }
 
-local function refreshRemotePlaceRow()
+function refreshRemotePlaceRow()
     local lbl = rowLabels["Place"]
     if not lbl then return end
     local cur = CFG.RemoteRagePlace or "Overlap"
@@ -3315,9 +3522,9 @@ makeEditRow(ragePage, ro(), "Behind Offset (studs)",
     function(v) CFG.RemoteRageBehindOffset = v end,
     function(v) return math.max(v, 0.5) end)
 
--- ===== Misc ページ（All Unlock / Rapid Fire / Fast Melee / Skybox / Config） =====
-local miscPage = pages["Misc"]
-local mo = newCounter()
+-- ===== Misc ページ =====
+miscPage = pages["Misc"]
+mo = newCounter()
 
 makeHeader(miscPage, mo(), "ALL UNLOCK")
 makeRow(miscPage, mo(), "All Unlock", function()
@@ -3366,7 +3573,7 @@ do
     end
 end
 
-local configPathLabel = Instance.new("TextLabel")
+configPathLabel = Instance.new("TextLabel")
 configPathLabel.BackgroundTransparency = 1
 configPathLabel.LayoutOrder = mo()
 configPathLabel.Size = UDim2.new(1, -8, 0, 26)
@@ -3379,7 +3586,7 @@ configPathLabel.TextColor3 = COL_OFF
 configPathLabel.Text = "保存先: " .. CONFIG_FILE
 configPathLabel.Parent = miscPage
 
-local configStatusLabel = Instance.new("TextLabel")
+configStatusLabel = Instance.new("TextLabel")
 configStatusLabel.BackgroundTransparency = 1
 configStatusLabel.LayoutOrder = mo()
 configStatusLabel.Size = UDim2.new(1, -8, 0, 26)
@@ -3392,15 +3599,10 @@ configStatusLabel.TextColor3 = COL_ON
 configStatusLabel.Text = "状態: 未保存"
 configStatusLabel.Parent = miscPage
 
--- ===== CUSTOM SKYBOX（raw画像1枚で6面） =====
-makeHeader(miscPage, mo(), "CUSTOM SKYBOX（raw画像1枚で6面）")
+-- ===== CUSTOM SKYBOX（強制ON） =====
+makeHeader(miscPage, mo(), "CUSTOM SKYBOX（強制ON・タップで再適用）")
 makeRow(miscPage, mo(), "Skybox", function()
-    CFG.SkyCustom = not CFG.SkyCustom
-    if CFG.SkyCustom then
-        skyEnable()
-    else
-        skyTeardown()
-    end
+    skyForceApply(false)
     refreshGui()
 end)
 makeTextRow(miscPage, mo(), "Sky Image URL", function() return CFG.SkyImageUrl end, function(v)
@@ -3418,10 +3620,10 @@ do
     end
 end
 
--- ===== UI THEME（Skyと同じ画像を共用） =====
-makeHeader(miscPage, mo(), "UI THEME（Skyと同じ画像を共用）")
+-- ===== UI THEME（強制ON） =====
+makeHeader(miscPage, mo(), "UI THEME（Skyと同じ画像を共用・強制ON）")
 makeRow(miscPage, mo(), "UI Image (Sky)", function()
-    CFG.UIUseSkyImage = not CFG.UIUseSkyImage
+    CFG.UIUseSkyImage = true
     updateUiImages()
     refreshGui()
 end)
@@ -3440,11 +3642,51 @@ makeEditRow(miscPage, mo(), "UI Btn Transparency",
     end,
     function(v) return math.clamp(v, 0, 1) end)
 
--- ===== ESP ページ =====
-local espPage = pages["ESP"]
-local eo = newCounter()
+-- ===== CUSTOM SOUND（raw URL・Kill/Hit） =====
+makeHeader(miscPage, mo(), "CUSTOM SOUND（raw URL・KILL/HIT）")
+makeRow(miscPage, mo(), "Sound Hook", function()
+    CFG.CustomSounds = not CFG.CustomSounds
+    if CFG.CustomSounds then
+        sndEnsure("hit", false)
+        sndEnsure("kill", false)
+        task.spawn(sndAttach)
+    else
+        sndDetach()
+    end
+    refreshGui()
+end)
+makeTextRow(miscPage, mo(), "Hit Sound URL", function() return CFG.HitSoundUrl end, function(v)
+    CFG.HitSoundUrl = v
+    sndReload("hit")
+end)
+makeTextRow(miscPage, mo(), "Kill Sound URL", function() return CFG.KillSoundUrl end, function(v)
+    CFG.KillSoundUrl = v
+    sndReload("kill")
+end)
+makeRow(miscPage, mo(), "Reload Sounds", function()
+    sndReload(nil)
+end)
+do
+    local lbl = rowLabels["Reload Sounds"]
+    if lbl then
+        lbl.Text = "Reload Sounds  [再取得]"
+        lbl.TextColor3 = COL_TEXT
+    end
+end
+makeEditRow(miscPage, mo(), "Sound Volume",
+    function() return CFG.SoundVolume end,
+    function(v) CFG.SoundVolume = v end,
+    function(v) return math.clamp(v, 0, 10) end)
+makeRow(miscPage, mo(), "Sound Debug", function()
+    CFG.SoundDebug = not CFG.SoundDebug
+    refreshGui()
+end)
 
-local function fillComp(c)
+-- ===== ESP ページ =====
+espPage = pages["ESP"]
+eo = newCounter()
+
+function fillComp(c)
     return math.floor(c * 255 + 0.5)
 end
 
@@ -3477,8 +3719,8 @@ makeEditRow(espPage, eo(), "Fill B (0-255)",
     function(v) return math.clamp(v, 0, 255) end)
 
 -- ===== Character ページ =====
-local chrPage = pages["Character"]
-local cho = newCounter()
+chrPage = pages["Character"]
+cho = newCounter()
 
 makeHeader(chrPage, cho(), "JUMP")
 makeRow(chrPage, cho(), "Inf Double Jump", function()
@@ -3534,8 +3776,8 @@ makeVecEditRow(chrPage, cho(), "Hide Center (X,Y,Z)",
     function(v) CFG.HideCenter = v end)
 
 -- ===== Keybind ページ =====
-local kbPage = pages["Keybind"]
-local ko = newCounter()
+kbPage = pages["Keybind"]
+ko = newCounter()
 
 makeHeader(kbPage, ko(), "KEYBIND（欄をタップしてキー名を入力）")
 makeKeyRow(kbPage, ko(), "Aim (hold)",
@@ -3588,10 +3830,10 @@ makeKeyRow(kbPage, ko(), "Hide Orbit",
     function(k) CFG.ToggleHideKey = k end)
 makeHeader(kbPage, ko(), "※ UIパネル表示は F4 固定（例: F2 / E / RightShift）")
 
--- ===== 自動味方判定リスト（UI 表示のみ：タップ不要） =====
-local teamRows = {}
+-- ===== 自動味方判定リスト =====
+teamRows = {}
 
-local function updateTeamSummary()
+function updateTeamSummary()
     if not if_player_is_on_round_or_another(LP) then
         teamSummary.Text = "ラウンド外（EnvironmentID なし）"
         teamSummary.TextColor3 = COL_OFF
@@ -3609,14 +3851,14 @@ local function updateTeamSummary()
     teamSummary.TextColor3 = COL_TEXT
 end
 
-local function playerTeamState(plr)
+function playerTeamState(plr)
     if not plr then return "out" end
     if isEnemy(plr) then return "enemy" end
     if isAlly(plr) then return "ally" end
     return "out"
 end
 
-local function refreshTeamRow(uid)
+function refreshTeamRow(uid)
     local row = teamRows[uid]
     if not row then return end
     local plr = Players:GetPlayerByUserId(uid)
@@ -3634,7 +3876,7 @@ local function refreshTeamRow(uid)
     end
 end
 
-local function refreshTeamList()
+function refreshTeamList()
     local list = {}
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LP then
@@ -3699,29 +3941,29 @@ Players.PlayerRemoving:Connect(function(plr)
     task.defer(refreshTeamList)
 end)
 
--- ===== Config 保存 / 読み込み（Cryptic Hub/Rivals Config.json） =====
-local function numForSave(v)
+-- ===== Config 保存 / 読み込み =====
+function numForSave(v)
     if v == math.huge then return "inf" end
     if v == -math.huge then return "-inf" end
     return v
 end
 
-local function numFromSave(v, fallback)
+function numFromSave(v, fallback)
     if v == "inf" then return math.huge end
     if v == "-inf" then return -math.huge end
     if type(v) == "number" then return v end
     return fallback
 end
 
-local function decodeKey(text)
+function decodeKey(text)
     local name = string.gsub(text or "", "%s", "")
     if name == "" then return nil end
     return parseKeyCode(name)
 end
 
-local function collectConfig()
+function collectConfig()
     return {
-        Version = 8,
+        Version = 10,
         Aimbot = CFG.Aimbot,
         AimTurnBody = CFG.AimTurnBody,
         Smooth = CFG.Smooth,
@@ -3768,12 +4010,17 @@ local function collectConfig()
         InfDoubleJump = CFG.InfDoubleJump,
         MaxDoubleJumps = CFG.MaxDoubleJumps,
         AllUnlock = CFG.AllUnlock,
-        SkyCustom = CFG.SkyCustom,
+        SkyCustom = true,
+        ForceSkyUI = true,
         SkyImageUrl = CFG.SkyImageUrl,
         SkyFileExt = CFG.SkyFileExt,
-        UIUseSkyImage = CFG.UIUseSkyImage,
+        UIUseSkyImage = true,
         UIBackgroundTransparency = CFG.UIBackgroundTransparency,
         UIButtonTransparency = CFG.UIButtonTransparency,
+        CustomSounds = CFG.CustomSounds,
+        HitSoundUrl = CFG.HitSoundUrl,
+        KillSoundUrl = CFG.KillSoundUrl,
+        SoundVolume = CFG.SoundVolume,
         ESP = CFG.ESP,
         FillTransparency = CFG.FillTransparency,
         Fill = {
@@ -3802,7 +4049,7 @@ local function collectConfig()
     }
 end
 
-local function setConfigStatus(text, ok)
+function setConfigStatus(text, ok)
     if not configStatusLabel then return end
     pcall(function()
         configStatusLabel.Text = text
@@ -3827,15 +4074,15 @@ saveConfig = function(silent)
     end
     if not silent then
         if ok then
-            print("RIVALS config saved: " .. CONFIG_FILE)
+            print(BRAND_NAME .. " config saved: " .. CONFIG_FILE)
         else
-            print("RIVALS config save failed: " .. tostring(err))
+            print(BRAND_NAME .. " config save failed: " .. tostring(err))
         end
     end
     return ok
 end
 
-local function applyConfig(data)
+function applyConfig(data)
     if type(data) ~= "table" then return false end
 
     local function readBool(key, current)
@@ -3928,12 +4175,18 @@ local function applyConfig(data)
 
     CFG.AllUnlock = readBool("AllUnlock", CFG.AllUnlock)
 
-    CFG.SkyCustom = readBool("SkyCustom", CFG.SkyCustom)
     if type(data.SkyImageUrl) == "string" then CFG.SkyImageUrl = data.SkyImageUrl end
     if type(data.SkyFileExt) == "string" then CFG.SkyFileExt = data.SkyFileExt end
-    CFG.UIUseSkyImage = readBool("UIUseSkyImage", CFG.UIUseSkyImage)
     CFG.UIBackgroundTransparency = math.clamp(readNum("UIBackgroundTransparency", CFG.UIBackgroundTransparency), 0, 1)
     CFG.UIButtonTransparency = math.clamp(readNum("UIButtonTransparency", CFG.UIButtonTransparency), 0, 1)
+    CFG.SkyCustom = true
+    CFG.ForceSkyUI = true
+    CFG.UIUseSkyImage = true
+
+    CFG.CustomSounds = readBool("CustomSounds", CFG.CustomSounds)
+    if type(data.HitSoundUrl) == "string" then CFG.HitSoundUrl = data.HitSoundUrl end
+    if type(data.KillSoundUrl) == "string" then CFG.KillSoundUrl = data.KillSoundUrl end
+    CFG.SoundVolume = math.clamp(readNum("SoundVolume", CFG.SoundVolume), 0, 10)
 
     CFG.ESP = readBool("ESP", CFG.ESP)
     CFG.FillTransparency = readNum("FillTransparency", CFG.FillTransparency)
@@ -3977,7 +4230,7 @@ local function applyConfig(data)
     return true
 end
 
-local function refreshConfigFields()
+function refreshConfigFields()
     for _, f in ipairs(textBoxes) do
         pcall(function() f.box.Text = tostring(f.get() or "") end)
     end
@@ -4006,18 +4259,18 @@ loadConfig = function(silent)
     end)
     if not ok then
         setConfigStatus("状態: 読み込み失敗 " .. tostring(data), false)
-        if not silent then print("RIVALS config load failed: " .. tostring(data)) end
+        if not silent then print(BRAND_NAME .. " config load failed: " .. tostring(data)) end
         return false
     end
     if type(data) ~= "table" then
         setConfigStatus("状態: 設定ファイルなし", false)
-        if not silent then print("RIVALS config not found: " .. CONFIG_FILE) end
+        if not silent then print(BRAND_NAME .. " config not found: " .. CONFIG_FILE) end
         return false
     end
     local applied = applyConfig(data)
     if not applied then
         setConfigStatus("状態: 設定ファイルが不正", false)
-        if not silent then print("RIVALS config invalid") end
+        if not silent then print(BRAND_NAME .. " config invalid") end
         return false
     end
 
@@ -4049,12 +4302,16 @@ loadConfig = function(silent)
     end
 
     setConfigStatus("状態: 読み込み済み " .. tostring(os.date("%H:%M:%S")), true)
-    if not silent then print("RIVALS config loaded: " .. CONFIG_FILE) end
+    if not silent then print(BRAND_NAME .. " config loaded: " .. CONFIG_FILE) end
     return true
 end
 
--- 起動時に設定を自動読み込み
+-- 起動時に設定を自動読み込み → その直後にSkybox/UIを強制適用＆サウンド先読み
 loadConfig(true)
+skyForceApply(false)
+sndEnsure("hit", false)
+sndEnsure("kill", false)
+task.spawn(sndAttach)
 
 -- 名前変更・ラウンド開始/終了に備えて1秒ごとに味方判定を同期
 task.spawn(function()
@@ -4064,7 +4321,7 @@ task.spawn(function()
     end
 end)
 
--- ItemLibrary パッチの同期（モジュール読み込みが遅れた場合の追従）
+-- ItemLibrary パッチの同期
 task.spawn(function()
     while gui.Parent do
         applyItemPatch()
@@ -4072,7 +4329,7 @@ task.spawn(function()
     end
 end)
 
--- Remote Rage の初期化・装備同期（ONの間だけ）
+-- Remote Rage の初期化・装備同期
 task.spawn(function()
     local lastInit = 0
     local lastEquip = 0
@@ -4110,7 +4367,7 @@ task.spawn(function()
     end
 end)
 
--- Silent Aim の同期（ONの間だけフックを設置）
+-- Silent Aim の同期
 task.spawn(function()
     while gui.Parent do
         if CFG.SilentAim then
@@ -4120,35 +4377,51 @@ task.spawn(function()
     end
 end)
 
--- カスタムSkybox の同期（ONの間だけ適用・再取得を監視）
+-- カスタムSkybox / UI画像の強制同期（常時ON・消えても自動で貼り直す）
 task.spawn(function()
     local lastTry = 0
     local lastHide = 0
     while gui.Parent do
-        if CFG.SkyCustom then
-            local now = os.clock()
-            if SkyAsset.applied then
-                if now - lastHide >= 2 then
-                    lastHide = now
-                    pcall(skyDisableOthers)
-                end
-            elseif not SkyAsset.loading and now - lastTry >= 1.5 then
-                lastTry = now
-                if SkyAsset.asset then
-                    skyApply()
-                else
-                    skyLoad(false)
-                end
+        CFG.SkyCustom = true
+        CFG.UIUseSkyImage = true
+        local now = os.clock()
+        if SkyAsset.applied then
+            if now - lastHide >= 2 then
+                lastHide = now
+                pcall(skyDisableOthers)
+            end
+        elseif not SkyAsset.loading and now - lastTry >= 1.5 then
+            lastTry = now
+            if SkyAsset.asset then
+                skyApply()
+            else
+                skyLoad(false)
             end
         end
+        updateUiImages()
         task.wait(0.25)
+    end
+end)
+
+-- サウンドフックの維持（対象が遅れて来ても自動で再アタッチ）
+task.spawn(function()
+    while gui.Parent do
+        if CFG.CustomSounds then
+            if not Snd.assets["hit"] then sndEnsure("hit", false) end
+            if not Snd.assets["kill"] then sndEnsure("kill", false) end
+            if not Snd.conn then
+                pcall(sndAttach)
+            end
+            sndFlushPending()
+        end
+        task.wait(1)
     end
 end)
 
 refreshGui()
 configReady = true
 
-local function syncToggleText()
+function syncToggleText()
     toggleBtn.Text = ""
     toggleLabel.Text = panel.Visible and "X" or "UI"
 end

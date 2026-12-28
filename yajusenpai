@@ -17,7 +17,7 @@ local LP = Players.LocalPlayer
 
 local RIVALS_GAME_ID = 6035872082
 local BRAND_NAME     = "田所hub"
-local CONFIG_FOLDER  = "Cryptic Hub"
+local CONFIG_FOLDER  = "tadokoro Hub"
 local CONFIG_FILE    = CONFIG_FOLDER .. "/Rivals Config.json"
 
 local CFG = {

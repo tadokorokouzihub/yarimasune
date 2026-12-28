@@ -1,0 +1,528 @@
+--[[
+	ヤリ音スイッチャー + カスタムスカイボックス + UI
+	音量 0〜1000: Sound.Volume(最大10) × SoundGroup.Volume(最大10) = 1層100 × 最大10層
+]]
+local Players         = game:GetService("Players")
+local Lighting        = game:GetService("Lighting")
+local SoundService    = game:GetService("SoundService")
+local UIS             = game:GetService("UserInputService")
+local ContentProvider = game:GetService("ContentProvider")
+local localPlayer     = Players.LocalPlayer
+
+-- ============ 設定 ============
+local BASE = "https://raw.githubusercontent.com/tadokorokouzihub/yarimasune/refs/heads/main/"
+local SOUNDS = {
+	{ name = "アアン", url = BASE .. "aan", file = "yari_aan.mp3" },
+	{ name = "オオン", url = BASE .. "oon", file = "yari_oon.mp3" },
+}
+local SKY_URL  = BASE .. "yaju-senpai"
+local SKY_FILE = "yari_sky.jpg"
+
+local DEFAULT_SOUND  = 2      -- 1=アアン, 2=オオン
+local DEFAULT_VOLUME = 100    -- 起動時の音量 (0〜1000)
+local MAX_VOLUME     = 1000   -- スライダー上限
+local STEP           = 10     -- − / ＋ の刻み
+local EXCLUDE_ID     = "rbxassetid://16537449730"
+local MAX_UNIT       = 100    -- 1層の最大 = Sound.Volume(10) × SoundGroup.Volume(10)
+local MAX_LAYERS     = 10     -- MAX_VOLUME / MAX_UNIT
+local LAYER_DELAY    = 0.004  -- 重ねるズラし(秒)。0で完全に同相
+
+-- ============ ダウンロード ============
+local function fetchAsset(url, fileName)
+	local data, err
+	local ok = pcall(function() data = game:HttpGet(url) end)
+	if not ok or type(data) ~= "string" or #data == 0 then
+		warn("[yari] download failed: " .. url .. " / " .. tostring(err))
+		return nil
+	end
+	if typeof(writefile) == "function" then
+		local cached
+		if typeof(isfile) == "function" and typeof(readfile) == "function" and isfile(fileName) then
+			pcall(function() cached = readfile(fileName) end)
+		end
+		if cached ~= data then pcall(writefile, fileName, data) end
+	end
+	for _, fn in ipairs({ getcustomasset, getsynasset }) do
+		if typeof(fn) == "function" then
+			local good, id = pcall(fn, fileName)
+			if good and type(id) == "string" and #id > 0 then return id end
+		end
+	end
+	return nil
+end
+
+local skyId = fetchAsset(SKY_URL, SKY_FILE)
+for _, s in ipairs(SOUNDS) do
+	s.id = fetchAsset(s.url, s.file)
+end
+
+local chosenIndex = DEFAULT_SOUND
+if not SOUNDS[chosenIndex] or not SOUNDS[chosenIndex].id then
+	for i, s in ipairs(SOUNDS) do
+		if s.id then chosenIndex = i break end
+	end
+end
+local currentId = SOUNDS[chosenIndex] and SOUNDS[chosenIndex].id or nil
+
+-- ============ 増幅用 SoundGroup (1層 = 最大100) ============
+for _, g in ipairs(SoundService:GetChildren()) do
+	if g:IsA("SoundGroup") and string.sub(g.Name, 1, 8) == "YariGain" then
+		g:Destroy()
+	end
+end
+local gainGroups = {}
+for i = 1, MAX_LAYERS do
+	local g = Instance.new("SoundGroup")
+	g.Name = "YariGain" .. i
+	g.Volume = 1
+	g.Parent = SoundService
+	gainGroups[i] = g
+end
+
+local volume = math.clamp(DEFAULT_VOLUME, 0, MAX_VOLUME)
+local syncVolumeUI = function() end
+
+local function layerCountFor(v)
+	return math.clamp(math.ceil(v / MAX_UNIT), 1, MAX_LAYERS)
+end
+
+local function applyLayer(s, layerIndex, layers)
+	local per   = volume / layers
+	local sVol  = math.clamp(per, 0, 10)                          -- Sound.Volume (0〜10)
+	local gVol  = per > 10 and math.clamp(per / 10, 0, 10) or 1   -- SoundGroup.Volume (1〜10)
+	local group = gainGroups[math.min(layerIndex, MAX_LAYERS)]
+	group.Volume = gVol
+	s.Volume = sVol
+	s.Pitch = 1
+	if currentId then s.SoundId = currentId end
+	if s.SoundGroup ~= group then s.SoundGroup = group end
+end
+
+-- ============ スイング音 ============
+local slots = {}
+local known = {}
+
+local function ensureLayers(slot)
+	local need   = layerCountFor(volume)
+	local base   = slot.base
+	local extras = slot.extras
+	while #extras > need - 1 do
+		local e = table.remove(extras)
+		if e and e.Parent then e:Destroy() end
+	end
+	while #extras < need - 1 do
+		local e = base:Clone()
+		e:SetAttribute("YariBoostExtra", true)
+		e.Parent = base.Parent
+		extras[#extras + 1] = e
+	end
+	local layers = #extras + 1
+	applyLayer(base, 1, layers)
+	for i, e in ipairs(extras) do
+		e:SetAttribute("YariBoostExtra", true)
+		applyLayer(e, i + 1, layers)
+	end
+end
+
+local function makeSlot(v)
+	local slot = { base = v, extras = {} }
+	slots[v] = slot
+	known[v] = true
+	v.Played:Connect(function()
+		if not v.Parent then return end
+		ensureLayers(slot) -- 再生直前に音量/層を最新化(ゲーム側の上書き対策)
+		for i, e in ipairs(slot.extras) do
+			task.delay(i * LAYER_DELAY, function()
+				if e and e.Parent then
+					e.TimePosition = 0
+					e:Play()
+				end
+			end)
+		end
+	end)
+	v.Destroying:Connect(function()
+		for _, e in ipairs(slot.extras) do
+			if e and e.Parent then e:Destroy() end
+		end
+		slots[v] = nil
+		known[v] = nil
+	end)
+	return slot
+end
+
+local function applyBase(v)
+	if not v:IsA("Sound") then return end
+	if v:GetAttribute("YariBoostExtra") then return end
+	if v.SoundId == EXCLUDE_ID then return end
+	local slot = slots[v] or makeSlot(v)
+	if currentId then v.SoundId = currentId end
+	ensureLayers(slot)
+end
+
+local function setSound(i)
+	if not SOUNDS[i] or not SOUNDS[i].id then return false end
+	chosenIndex = i
+	currentId = SOUNDS[i].id
+	for _, slot in pairs(slots) do
+		if slot.base.Parent then ensureLayers(slot) end
+	end
+	return true
+end
+
+local function setVolume(v)
+	volume = math.clamp(math.floor(v + 0.5), 0, MAX_VOLUME)
+	for _, slot in pairs(slots) do
+		if slot.base.Parent then ensureLayers(slot) end
+	end
+	syncVolumeUI()
+end
+
+local function findChildChain(root, ...)
+	local node = root
+	for _, name in ipairs({ ... }) do
+		if not node then return nil end
+		node = node:FindFirstChild(name)
+	end
+	return node
+end
+
+task.spawn(function()
+	local viewModel
+	while not viewModel do
+		local ps = localPlayer:FindFirstChild("PlayerScripts")
+		if ps then
+			viewModel = findChildChain(ps, "Modules", "ClientReplicatedClasses", "ClientFighter", "ClientItem", "ClientViewModel")
+		end
+		if not viewModel then task.wait(0.5) end
+	end
+	for _, v in ipairs(viewModel:GetDescendants()) do
+		if v:IsA("Sound") and v:GetAttribute("YariBoostExtra") then v:Destroy() end
+	end
+	for _, v in ipairs(viewModel:GetDescendants()) do applyBase(v) end
+	viewModel.DescendantAdded:Connect(applyBase)
+end)
+
+-- ============ カスタムスカイボックス ============
+local SKY_FACES = { "SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp" }
+local skyOn = false
+local skyInst = nil
+local skyCreated = false
+local skyOriginal = nil
+
+local function skyEnable()
+	if skyOn then return true end
+	if not skyId then return false end
+	local sky
+	for _, v in ipairs(Lighting:GetChildren()) do
+		if v:IsA("Sky") then sky = v break end
+	end
+	if sky then
+		skyCreated = false
+		local o = {}
+		for _, f in ipairs(SKY_FACES) do o[f] = sky[f] end
+		o.SunTextureId = sky.SunTextureId
+		o.MoonTextureId = sky.MoonTextureId
+		o.StarCount = sky.StarCount
+		skyOriginal = o
+	else
+		sky = Instance.new("Sky")
+		sky.Name = "YariCustomSky"
+		sky.Parent = Lighting
+		skyCreated = true
+		skyOriginal = nil
+	end
+	for _, f in ipairs(SKY_FACES) do sky[f] = skyId end
+	sky.SunTextureId = ""
+	sky.MoonTextureId = ""
+	sky.StarCount = 0
+	skyInst = sky
+	skyOn = true
+	pcall(function() ContentProvider:PreloadAsync({ sky }) end)
+	return true
+end
+
+local function skyDisable()
+	if not skyOn then return end
+	local sky = skyInst
+	if sky and sky.Parent then
+		if skyCreated then
+			sky:Destroy()
+			skyOriginal = nil
+		elseif skyOriginal then
+			for _, f in ipairs(SKY_FACES) do sky[f] = skyOriginal[f] end
+			sky.SunTextureId = skyOriginal.SunTextureId
+			sky.MoonTextureId = skyOriginal.MoonTextureId
+			sky.StarCount = skyOriginal.StarCount
+		end
+	end
+	skyInst = nil
+	skyOn = false
+end
+
+-- ============ UI ============
+local COL_BG  = Color3.fromRGB(20, 20, 26)
+local COL_BTN = Color3.fromRGB(42, 42, 56)
+local COL_ACC = Color3.fromRGB(255, 90, 140)
+local COL_TXT = Color3.fromRGB(240, 240, 245)
+local COL_DIM = Color3.fromRGB(145, 145, 160)
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "YariUI"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.DisplayOrder = 999
+local guiParent
+pcall(function()
+	guiParent = (typeof(gethui) == "function" and gethui()) or localPlayer:WaitForChild("PlayerGui")
+end)
+guiParent = guiParent or localPlayer:WaitForChild("PlayerGui")
+for _, v in ipairs(guiParent:GetChildren()) do
+	if v.Name == "YariUI" then v:Destroy() end
+end
+gui.Parent = guiParent
+
+local function rounded(inst, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r)
+	c.Parent = inst
+end
+
+local function btn(text)
+	local b = Instance.new("TextButton")
+	b.BackgroundColor3 = COL_BTN
+	b.BorderSizePixel = 0
+	b.AutoButtonColor = true
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 13
+	b.TextColor3 = COL_TXT
+	b.Text = text
+	rounded(b, 6)
+	return b
+end
+
+local function lbl(text)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.Font = Enum.Font.Gotham
+	l.TextSize = 12
+	l.TextColor3 = COL_DIM
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.Text = text
+	return l
+end
+
+local main = Instance.new("Frame")
+main.Name = "Panel"
+main.Size = UDim2.fromOffset(260, 184)
+main.Position = UDim2.new(1, -282, 0, 90)
+main.BackgroundColor3 = COL_BG
+main.BackgroundTransparency = 0.1
+main.BorderSizePixel = 0
+main.Active = true
+rounded(main, 10)
+local stroke = Instance.new("UIStroke")
+stroke.Color = COL_ACC
+stroke.Thickness = 1
+stroke.Transparency = 0.5
+stroke.Parent = main
+main.Parent = gui
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 34)
+header.BackgroundColor3 = COL_ACC
+header.BackgroundTransparency = 0.78
+header.BorderSizePixel = 0
+header.Active = true
+rounded(header, 10)
+header.Parent = main
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -70, 1, 0)
+title.Position = UDim2.fromOffset(10, 0)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.TextColor3 = COL_TXT
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Text = "ヤリ音 / スカイBOX"
+title.Parent = header
+
+local hideBtn = btn("非表示")
+hideBtn.Size = UDim2.fromOffset(52, 24)
+hideBtn.Position = UDim2.new(1, -58, 0.5, -12)
+hideBtn.TextSize = 12
+hideBtn.Parent = header
+
+local showBtn = btn("表示")
+showBtn.Size = UDim2.fromOffset(62, 30)
+showBtn.Position = UDim2.new(1, -82, 0, 90)
+showBtn.BackgroundColor3 = COL_BG
+showBtn.TextColor3 = COL_ACC
+local showStroke = Instance.new("UIStroke")
+showStroke.Color = COL_ACC
+showStroke.Thickness = 1
+showStroke.Transparency = 0.3
+showStroke.Parent = showBtn
+showBtn.Visible = false
+showBtn.Parent = gui
+
+-- 行1: スイング音
+local l1 = lbl("スイング音")
+l1.Size = UDim2.fromOffset(80, 26)
+l1.Position = UDim2.fromOffset(12, 40)
+l1.Parent = main
+
+local soundBtns = {}
+local function styleSoundBtn(i)
+	local b = soundBtns[i]
+	if not b then return end
+	local on = (chosenIndex == i)
+	b.BackgroundColor3 = on and COL_ACC or COL_BTN
+	b.TextColor3 = on and Color3.new(1, 1, 1) or COL_TXT
+	b.Text = SOUNDS[i].name .. (SOUNDS[i].id and "" or " ×")
+end
+for i, s in ipairs(SOUNDS) do
+	local b = btn(s.name)
+	b.Size = UDim2.fromOffset(72, 26)
+	b.Position = UDim2.fromOffset(96 + (i - 1) * 76, 40)
+	b.Parent = main
+	b.MouseButton1Click:Connect(function()
+		if setSound(i) then
+			for j = 1, #SOUNDS do styleSoundBtn(j) end
+		end
+	end)
+	soundBtns[i] = b
+	styleSoundBtn(i)
+end
+
+-- 行2: スカイボックス
+local l2 = lbl("スカイBOX")
+l2.Size = UDim2.fromOffset(90, 26)
+l2.Position = UDim2.fromOffset(12, 74)
+l2.Parent = main
+
+local skyBtn = btn(skyId and "OFF" or "取得失敗")
+skyBtn.Size = UDim2.fromOffset(84, 26)
+skyBtn.Position = UDim2.fromOffset(146, 74)
+skyBtn.Parent = main
+
+local function refreshSkyBtn()
+	skyBtn.Text = skyOn and "ON" or "OFF"
+	skyBtn.BackgroundColor3 = skyOn and COL_ACC or COL_BTN
+	skyBtn.TextColor3 = skyOn and Color3.new(1, 1, 1) or COL_TXT
+end
+skyBtn.MouseButton1Click:Connect(function()
+	if not skyId then return end
+	if skyOn then skyDisable() else skyEnable() end
+	refreshSkyBtn()
+end)
+
+-- 行3: 音量 (0〜1000)
+local l3 = lbl("音量")
+l3.Size = UDim2.fromOffset(50, 26)
+l3.Position = UDim2.fromOffset(12, 108)
+l3.Parent = main
+
+local minusBtn = btn("−")
+minusBtn.Size = UDim2.fromOffset(26, 26)
+minusBtn.Position = UDim2.fromOffset(66, 108)
+minusBtn.Parent = main
+
+local volLbl = lbl(tostring(volume))
+volLbl.Size = UDim2.fromOffset(80, 26)
+volLbl.Position = UDim2.fromOffset(94, 108)
+volLbl.TextXAlignment = Enum.TextXAlignment.Center
+volLbl.TextColor3 = COL_TXT
+volLbl.Font = Enum.Font.GothamBold
+volLbl.Parent = main
+
+local plusBtn = btn("＋")
+plusBtn.Size = UDim2.fromOffset(26, 26)
+plusBtn.Position = UDim2.fromOffset(176, 108)
+plusBtn.Parent = main
+
+local maxBtn = btn("MAX")
+maxBtn.Size = UDim2.fromOffset(42, 26)
+maxBtn.Position = UDim2.fromOffset(206, 108)
+maxBtn.TextSize = 11
+maxBtn.Parent = main
+
+-- 行4: スライダー
+local track = Instance.new("Frame")
+track.Size = UDim2.new(1, -24, 0, 14)
+track.Position = UDim2.fromOffset(12, 150)
+track.BackgroundColor3 = COL_BTN
+track.BorderSizePixel = 0
+track.Active = true
+track.ClipsDescendants = true
+rounded(track, 7)
+track.Parent = main
+
+local fill = Instance.new("Frame")
+fill.Size = UDim2.new(volume / MAX_VOLUME, 0, 1, 0)
+fill.BackgroundColor3 = COL_ACC
+fill.BorderSizePixel = 0
+fill.Parent = track
+
+syncVolumeUI = function()
+	volLbl.Text = tostring(volume)
+	fill.Size = UDim2.new(volume / MAX_VOLUME, 0, 1, 0)
+end
+syncVolumeUI()
+
+minusBtn.MouseButton1Click:Connect(function() setVolume(volume - STEP) end)
+plusBtn.MouseButton1Click:Connect(function() setVolume(volume + STEP) end)
+maxBtn.MouseButton1Click:Connect(function() setVolume(MAX_VOLUME) end)
+
+local sliding = false
+local function volumeFromInput(input)
+	local x0 = track.AbsolutePosition.X
+	local w  = math.max(track.AbsoluteSize.X, 1)
+	local t  = math.clamp((input.Position.X - x0) / w, 0, 1)
+	setVolume(t * MAX_VOLUME)
+end
+track.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		sliding = true
+		volumeFromInput(input)
+	end
+end)
+UIS.InputChanged:Connect(function(input)
+	if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		volumeFromInput(input)
+	end
+end)
+UIS.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		sliding = false
+	end
+end)
+
+-- 表示/非表示
+local function setPanelVisible(v)
+	main.Visible = v
+	showBtn.Visible = not v
+end
+hideBtn.MouseButton1Click:Connect(function() setPanelVisible(false) end)
+showBtn.MouseButton1Click:Connect(function() setPanelVisible(true) end)
+
+-- ドラッグ移動
+local dragging, dragStart, startPos
+header.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = main.Position
+	end
+end)
+UIS.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+UIS.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then
+		dragging = false
+	end
+end)

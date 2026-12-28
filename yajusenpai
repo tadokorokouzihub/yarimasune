@@ -4261,3 +4261,315 @@ UIS.InputBegan:Connect(function(input, gp)
         syncToggleText()
     end
 end)
+
+-- ============================================================================
+-- CUSTOM SOUND 一括パッチ
+-- 貼る場所：スクリプトの一番最後（最後の end の下）にこのブロック丸ごと
+-- ============================================================================
+do
+    -- ① CFG 既定値
+    CFG.CustomSounds      = true
+    CFG.HitSoundUrl       = "https://raw.githubusercontent.com/tadokorokouzihub/yarimasune/refs/heads/main/oon"
+    CFG.KillSoundUrl      = "https://raw.githubusercontent.com/tadokorokouzihub/yarimasune/refs/heads/main/aan"
+    CFG.SoundVolume       = 1
+    CFG.SoundDebug        = false
+    CFG.HitSoundKeywords  = { "hit", "hitmarker", "hitmark", "impact", "flesh", "damage" }
+    CFG.KillSoundKeywords = { "kill", "elim", "death", "dying", "killsound" }
+
+    -- ② 既存の保存ファイルからサウンド設定を読み込む
+    local function sndReadCfg(data)
+        if type(data) ~= "table" then return end
+        if type(data.CustomSounds) == "boolean" then CFG.CustomSounds = data.CustomSounds end
+        if type(data.HitSoundUrl) == "string" and data.HitSoundUrl ~= "" then CFG.HitSoundUrl = data.HitSoundUrl end
+        if type(data.KillSoundUrl) == "string" and data.KillSoundUrl ~= "" then CFG.KillSoundUrl = data.KillSoundUrl end
+        local v = tonumber(data.SoundVolume)
+        if v then CFG.SoundVolume = math.clamp(v, 0, 10) end
+    end
+
+    pcall(function()
+        if type(isfile) == "function" and type(readfile) == "function" and isfile(CONFIG_FILE) then
+            local ok, data = pcall(function()
+                return game:GetService("HttpService"):JSONDecode(readfile(CONFIG_FILE))
+            end)
+            if ok then sndReadCfg(data) end
+        end
+    end)
+
+    -- ③ Save/Load Config と refreshGui に相乗り（既存関数をラップ）
+    do
+        local baseCollect = collectConfig
+        collectConfig = function()
+            local out = baseCollect()
+            out.CustomSounds = CFG.CustomSounds
+            out.HitSoundUrl = CFG.HitSoundUrl
+            out.KillSoundUrl = CFG.KillSoundUrl
+            out.SoundVolume = CFG.SoundVolume
+            return out
+        end
+
+        local baseApply = applyConfig
+        applyConfig = function(data)
+            local r = baseApply(data)
+            sndReadCfg(data)
+            return r
+        end
+
+        local baseRefresh = refreshGui
+        refreshGui = function()
+            baseRefresh()
+            setRow("Sound Hook", CFG.CustomSounds)
+            setRow("Sound Debug", CFG.SoundDebug)
+        end
+    end
+
+    -- ④ サウンドモジュール
+    local SND_DIR = "Cryptic Hub/Sounds"
+    local Snd = { assets = {}, loading = {}, pending = {}, target = nil, conn = nil }
+
+    local function sndKindUrl(kind)
+        local url = (kind == "kill") and CFG.KillSoundUrl or CFG.HitSoundUrl
+        return string.gsub(tostring(url or ""), "^%s*(.-)%s*$", "%1")
+    end
+
+    local function sndKindExt(url)
+        local clean = string.gsub(url, "[?#].*$", "")
+        local e = string.match(clean, "%.([%a%d]+)$")
+        e = string.lower(e or "mp3")
+        if e ~= "mp3" and e ~= "ogg" and e ~= "wav" then e = "mp3" end
+        return "." .. e
+    end
+
+    local function sndPath(kind)
+        return SND_DIR .. "/" .. kind .. sndKindExt(sndKindUrl(kind))
+    end
+
+    local function sndEnsureFolders()
+        pcall(function()
+            if type(isfolder) ~= "function" or type(makefolder) ~= "function" then return end
+            if not isfolder("Cryptic Hub") then makefolder("Cryptic Hub") end
+            if not isfolder(SND_DIR) then makefolder(SND_DIR) end
+        end)
+    end
+
+    local function sndClassify(sound)
+        local bits = { tostring(sound.Name or "") }
+        pcall(function()
+            if sound.Parent then bits[#bits + 1] = tostring(sound.Parent.Name or "") end
+        end)
+        bits[#bits + 1] = tostring(sound.SoundId or "")
+        local text = string.lower(table.concat(bits, " "))
+
+        for _, kw in ipairs(CFG.KillSoundKeywords or {}) do
+            if kw ~= "" and string.find(text, string.lower(kw), 1, true) then return "kill" end
+        end
+        for _, kw in ipairs(CFG.HitSoundKeywords or {}) do
+            if kw ~= "" and string.find(text, string.lower(kw), 1, true) then return "hit" end
+        end
+        return nil
+    end
+
+    local function sndApplyNow(sound, kind)
+        local asset = Snd.assets[kind]
+        if not asset then return false end
+        local ok = pcall(function()
+            sound.SoundId = asset
+            sound.Pitch = 1
+            sound.Volume = math.clamp(tonumber(CFG.SoundVolume) or 1, 0, 10)
+        end)
+        return ok
+    end
+
+    local sndFlushPending
+    sndFlushPending = function()
+        if #Snd.pending == 0 then return end
+        local keep = {}
+        for _, item in ipairs(Snd.pending) do
+            local s = item.sound
+            local alive = false
+            pcall(function() alive = s ~= nil and s.Parent ~= nil end)
+            if alive then
+                if Snd.assets[item.kind] then
+                    sndApplyNow(s, item.kind)
+                else
+                    table.insert(keep, item)
+                end
+            end
+        end
+        Snd.pending = keep
+    end
+
+    local function sndEnsure(kind, force)
+        local url = sndKindUrl(kind)
+        if url == "" then return nil end
+        if Snd.loading[kind] then return Snd.assets[kind] end
+        if not force and Snd.assets[kind] then return Snd.assets[kind] end
+        Snd.loading[kind] = true
+
+        task.spawn(function()
+            local path = sndPath(kind)
+            local canFile = type(isfile) == "function" and type(writefile) == "function"
+            local asset = nil
+
+            if canFile then
+                local exists = false
+                pcall(function() exists = isfile(path) end)
+                if force or not exists then
+                    local body = skyHttpGet(url)   -- Skybox と同じDL関数を共用
+                    if body then
+                        sndEnsureFolders()
+                        pcall(writefile, path, body)
+                        exists = true
+                    end
+                end
+                if exists and type(getcustomasset) == "function" then
+                    local okA, res = pcall(getcustomasset, path)
+                    if okA and type(res) == "string" and res ~= "" then
+                        asset = res
+                    end
+                end
+            end
+
+            if not asset then asset = url end
+
+            Snd.loading[kind] = false
+            Snd.assets[kind] = asset
+            sndFlushPending()
+        end)
+
+        return Snd.assets[kind]
+    end
+
+    local function sndReload(kind)
+        local kinds = kind and { kind } or { "hit", "kill" }
+        for _, k in ipairs(kinds) do
+            Snd.assets[k] = nil
+            Snd.loading[k] = false
+            sndEnsure(k, true)
+        end
+    end
+
+    local function sndHandle(sound)
+        if not sound or not sound:IsA("Sound") then return end
+        local kind = sndClassify(sound)
+        if CFG.SoundDebug then
+            print("[CrypticHub Sound] " .. tostring(kind or "skip")
+                .. " | " .. tostring(sound.Name) .. " | " .. tostring(sound.SoundId))
+        end
+        if not kind then return end
+        if not CFG.CustomSounds then return end
+        if sndApplyNow(sound, kind) then return end
+        table.insert(Snd.pending, { sound = sound, kind = kind })
+        sndEnsure(kind, false)
+    end
+
+    local function sndGetTarget()
+        if Snd.target and Snd.target.Parent then return Snd.target end
+        local ok, t = pcall(function()
+            local ps = LP:WaitForChild("PlayerScripts", 5)
+            if not ps then return nil end
+            local mods = ps:WaitForChild("Modules", 5)
+            if not mods then return nil end
+            local crc = mods:WaitForChild("ClientReplicatedClasses", 5)
+            if not crc then return nil end
+            local cf = crc:WaitForChild("ClientFighter", 5)
+            if not cf then return nil end
+            local ci = cf:WaitForChild("ClientItem", 5)
+            if not ci then return nil end
+            return ci:WaitForChild("ClientViewModel", 5)
+        end)
+        if ok and t then Snd.target = t end
+        return Snd.target
+    end
+
+    local function sndDetach()
+        if Snd.conn then
+            pcall(function() Snd.conn:Disconnect() end)
+            Snd.conn = nil
+        end
+    end
+
+    local function sndAttach()
+        if Snd.conn then return true end
+        local target = sndGetTarget()
+        if not target then return false end
+
+        pcall(function()
+            for _, d in ipairs(target:GetDescendants()) do
+                if d:IsA("Sound") then sndHandle(d) end
+            end
+        end)
+
+        Snd.conn = target.ChildAdded:Connect(function(v)
+            if v:IsA("Sound") then
+                sndHandle(v)
+            elseif v:IsA("Instance") then
+                task.defer(function()
+                    pcall(function()
+                        for _, d in ipairs(v:GetDescendants()) do
+                            if d:IsA("Sound") then sndHandle(d) end
+                        end
+                    end)
+                end)
+            end
+        end)
+        return true
+    end
+
+    -- ⑤ Misc ページに行を追加
+    makeHeader(miscPage, mo(), "CUSTOM SOUND（raw URL・KILL/HIT）")
+    makeRow(miscPage, mo(), "Sound Hook", function()
+        CFG.CustomSounds = not CFG.CustomSounds
+        if CFG.CustomSounds then
+            sndEnsure("hit", false)
+            sndEnsure("kill", false)
+            task.spawn(sndAttach)
+        else
+            sndDetach()
+        end
+        refreshGui()
+    end)
+    makeTextRow(miscPage, mo(), "Hit Sound URL", function() return CFG.HitSoundUrl end, function(v)
+        CFG.HitSoundUrl = v
+        sndReload("hit")
+    end)
+    makeTextRow(miscPage, mo(), "Kill Sound URL", function() return CFG.KillSoundUrl end, function(v)
+        CFG.KillSoundUrl = v
+        sndReload("kill")
+    end)
+    makeRow(miscPage, mo(), "Reload Sounds", function()
+        sndReload(nil)
+    end)
+    do
+        local lbl = rowLabels["Reload Sounds"]
+        if lbl then
+            lbl.Text = "Reload Sounds  [再取得]"
+            lbl.TextColor3 = COL_TEXT
+        end
+    end
+    makeEditRow(miscPage, mo(), "Sound Volume",
+        function() return CFG.SoundVolume end,
+        function(v) CFG.SoundVolume = v end,
+        function(v) return math.clamp(v, 0, 10) end)
+    makeRow(miscPage, mo(), "Sound Debug", function()
+        CFG.SoundDebug = not CFG.SoundDebug
+        refreshGui()
+    end)
+
+    -- ⑥ 起動＆同期
+    refreshGui()
+    sndEnsure("hit", false)
+    sndEnsure("kill", false)
+    if CFG.CustomSounds then
+        task.spawn(sndAttach)
+    end
+
+    task.spawn(function()
+        while gui.Parent do
+            if CFG.CustomSounds then
+                if not Snd.conn then pcall(sndAttach) end
+                sndFlushPending()
+            end
+            task.wait(1)
+        end
+    end)
+end
